@@ -1,0 +1,19 @@
+# Roblox Studio build outputs & local locks
+*.rbxl
+*.rbxlx
+*.rbxm
+*.rbxmx
+*.rbxl.lock
+*.rbxlx.lock
+
+# Generated metadata & dependency caches
+sourcemap.json
+Packages/
+ServerPackages/
+DevPackages/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.swp
+.vscode/*.log

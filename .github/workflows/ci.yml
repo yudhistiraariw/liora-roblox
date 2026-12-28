@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Luau toolchain (matching rokit.toml)
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          for spec in \
+            "rojo|https://github.com/rojo-rbx/rojo/releases/download/v7.8.1/rojo-7.8.1-linux-x86_64.zip" \
+            "lune|https://github.com/lune-org/lune/releases/download/v0.11.2/lune-0.11.2-linux-x86_64.zip" \
+            "selene|https://github.com/Kampfkarren/selene/releases/download/0.33.0/selene-0.33.0-linux.zip" \
+            "stylua|https://github.com/JohnnyMorganz/StyLua/releases/download/v2.7.0/stylua-linux-x86_64.zip"; do
+            name="${spec%%|*}"
+            url="${spec#*|}"
+            curl -fsSL "$url" -o "/tmp/$name.zip"
+            unzip -oq "/tmp/$name.zip" -d "/tmp/$name-dir"
+            bin=$(find "/tmp/$name-dir" -type f -name "$name" | head -1)
+            install -m 755 "$bin" "$HOME/.local/bin/$name"
+          done
+
+      - name: Check formatting (StyLua)
+        run: |
+          stylua --check src tests
+
+      - name: Lint Luau (Selene)
+        run: |
+          selene src
+
+      - name: Run pure simulation tests (Lune)
+        run: |
+          lune run tests/run
+
+      - name: Verify Rojo project builds cleanly
+        run: |
+          rojo build default.project.json -o /tmp/liora-ci.rbxlx

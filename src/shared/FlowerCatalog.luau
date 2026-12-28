@@ -199,14 +199,16 @@ local StemMeanings: { StemMeaning } = {
 	},
 }
 
-local Wraps = {
+type Accessory = { id: string, name: string, price: number }
+
+local Wraps: { [string]: Accessory } = {
 	kraft = { id = "kraft", name = "Kertas Kraft Hangat", price = 0 },
 	linen = { id = "linen", name = "Linen Gading", price = 5 },
 	sage = { id = "sage", name = "Hijau Sage", price = 5 },
 	dusty_rose = { id = "dusty_rose", name = "Mawar Pucat", price = 8 },
 }
 
-local Ribbons = {
+local Ribbons: { [string]: Accessory } = {
 	twine = { id = "twine", name = "Tali Rami", price = 0 },
 	cream = { id = "cream", name = "Pita Krem", price = 3 },
 	terracotta = { id = "terracotta", name = "Pita Terakota", price = 5 },
@@ -236,6 +238,9 @@ function FlowerCatalog.calculateBouquetCost(
 	wrapId: string,
 	ribbonId: string
 ): (boolean, number, string?)
+	if type(speciesIds) ~= "table" or type(wrapId) ~= "string" or type(ribbonId) ~= "string" then
+		return false, 0, "Pilihan rangkaian tidak valid."
+	end
 	local count = #speciesIds
 	if count < 1 or count > FlowerCatalog.MAX_STEMS then
 		return false, 0, "Jumlah tangkai harus antara 1 sampai 12."
@@ -252,15 +257,49 @@ function FlowerCatalog.calculateBouquetCost(
 	end
 
 	local total = wrap.price + ribbon.price
-	for _, speciesId in ipairs(speciesIds) do
+	-- Panjang tabel dan ipairs saja tidak menjamin semua posisi terisi.
+	for key in pairs(speciesIds) do
+		if type(key) ~= "number" or key % 1 ~= 0 or key < 1 or key > count then
+			return false, 0, "Posisi tangkai tidak valid."
+		end
+	end
+	for index = 1, count do
+		local speciesId = speciesIds[index]
+		if type(speciesId) ~= "string" then
+			return false, 0, "Setiap posisi perlu diisi dengan bunga."
+		end
 		local species = SpeciesById[speciesId]
 		if species == nil then
-			return false, 0, "Jenis bunga tidak dikenal: " .. speciesId
+			return false, 0, "Jenis bunga tidak dikenal."
 		end
 		total += species.price
 	end
 
 	return true, total, nil
+end
+
+-- Dipakai di batas remote T-003. Salin hanya data katalog yang sah ke profil.
+function FlowerCatalog.quoteBouquet(input: unknown): (Types.BouquetSpec?, number, string?)
+	if type(input) ~= "table" then
+		return nil, 0, "Rangkaian tidak valid."
+	end
+	local choice = input :: { [string]: any }
+	local format = choice.format
+	if format ~= "Bouquet" and format ~= "VaseBud" and format ~= "PotBud" then
+		return nil, 0, "Bentuk rangkaian tidak dikenal."
+	end
+	local ok, price, message =
+		FlowerCatalog.calculateBouquetCost(choice.speciesIds, choice.wrapId, choice.ribbonId)
+	if not ok then
+		return nil, 0, message
+	end
+	local spec: Types.BouquetSpec = {
+		format = format,
+		speciesIds = table.clone(choice.speciesIds),
+		wrapId = choice.wrapId,
+		ribbonId = choice.ribbonId,
+	}
+	return spec, price, nil
 end
 
 return FlowerCatalog

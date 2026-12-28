@@ -5,6 +5,7 @@
 
 local Remotes = {
 	FolderName = "LioraRemotes",
+	Attributes = { WorldClockEpoch = "WorldClockEpoch" },
 
 	-- Server -> Client events
 	Events = {
@@ -21,7 +22,8 @@ local Remotes = {
 		CraftSelfBouquet = "CraftSelfBouquet",
 		OpenGift = "OpenGift",
 		WaterFlower = "WaterFlower",
-		SetFlowerLight = "SetFlowerLight",
+		-- Types.MoveFlowerRequest. Server membaca cahaya dari slot tujuan.
+		MoveFlower = "MoveFlower",
 		DryFlowerToAlbum = "DryFlowerToAlbum",
 	},
 }

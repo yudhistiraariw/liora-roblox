@@ -4,6 +4,7 @@
 -- Invarian wajib Liora: umur bunga baru berjalan saat hadiah pertama kali dibuka (bornAt = openedAt).
 
 local FlowerCatalog = require("./FlowerCatalog")
+local Tags = require("./Tags")
 local Types = require("./Types")
 
 type BouquetSpec = Types.BouquetSpec
@@ -33,7 +34,7 @@ function FlowerCare.createFromBouquet(
 		bornAt = bornAt,
 		lastCaredAt = bornAt,
 		water = 80,
-		lightLevel = 1,
+		lightLevel = Tags.DefaultLightLevel,
 		freshness = 100,
 		dried = false,
 	}
@@ -68,6 +69,12 @@ function FlowerCare.getBouquetProfile(bouquet: BouquetSpec): (number, number, nu
 	return totalDays / valid, totalThirst / valid, math.round(totalLight / valid)
 end
 
+local function bloomTime(flower: FlowerInstance): number
+	return if flower.bouquet.format == "Bouquet"
+		then flower.bornAt
+		else flower.bornAt + SECONDS_PER_DAY / 2
+end
+
 -- Mengevaluasi kondisi bunga pada waktu nyata `nowSeconds` tanpa mengubah tabel input.
 export type CareEvaluation = {
 	ageDays: number,
@@ -96,7 +103,7 @@ function FlowerCare.evaluate(flower: FlowerInstance, nowSeconds: number): CareEv
 	local stage = 1
 	if ageDays >= avgDays * 0.65 or freshness <= 20 then
 		stage = 3
-	elseif ageDays >= 0.5 then
+	elseif nowSeconds >= bloomTime(flower) then
 		stage = 2
 	end
 
@@ -112,22 +119,12 @@ end
 
 function FlowerCare.water(flower: FlowerInstance, nowSeconds: number): FlowerInstance
 	local eval = FlowerCare.evaluate(flower, nowSeconds)
-	local nextWater = math.clamp(eval.water + 45, 0, 100)
-	local nextFreshness = math.clamp(eval.freshness + 12, 0, 100)
-
-	return {
-		id = flower.id,
-		giftId = flower.giftId,
-		senderUserId = flower.senderUserId,
-		senderName = flower.senderName,
-		bouquet = flower.bouquet,
-		bornAt = flower.bornAt,
-		lastCaredAt = nowSeconds,
-		water = nextWater,
-		lightLevel = flower.lightLevel,
-		freshness = nextFreshness,
-		dried = flower.dried,
-	}
+	local watered = table.clone(flower)
+	watered.lastCaredAt = nowSeconds
+	watered.water = math.clamp(eval.water + 45, 0, 100)
+	-- Simpan hasil yang sama dengan yang dilihat pemain saat membuka kembali detail.
+	watered.freshness = FlowerCare.evaluate(watered, nowSeconds).freshness
+	return watered
 end
 
 function FlowerCare.toMemoryAlbumEntry(
@@ -136,14 +133,15 @@ function FlowerCare.toMemoryAlbumEntry(
 	driedAt: number,
 	peakFreshness: number?
 ): MemoryAlbumEntry
+	local bloomAt = bloomTime(flower)
 	return {
 		id = "mem_" .. flower.id,
 		giftId = flower.giftId,
 		senderName = flower.senderName,
 		bouquet = flower.bouquet,
-		receivedAt = receivedAt,
+		receivedAt = flower.receivedAt or receivedAt,
 		bornAt = flower.bornAt,
-		firstBloomedAt = flower.bornAt + math.floor(SECONDS_PER_DAY * 0.5),
+		firstBloomedAt = if bloomAt <= driedAt then bloomAt else nil,
 		peakFreshness = peakFreshness or math.max(flower.freshness, 100),
 		driedAt = driedAt,
 	}

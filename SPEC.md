@@ -13,7 +13,7 @@ Liora adalah game simulasi kehidupan kota kecil yang hangat tentang **bunga, per
 Agar aman lintas usia dan tidak terkunci di kategori *social hangout* 16+/18+:
 - **Aktivitas utama** adalah simulasi kehidupan, pekerjaan, merawat bunga, memancing, dan koleksi — bukan *dating* atau *hangout* privat.
 - **Tanpa sistem pacaran / pasangan eksklusif.** Gunakan *Friendship Link* opsional tanpa kewajiban memilih satu orang.
-- **Privasi ruang rumah:** kamar tidur hanya untuk pemilik; area kunjungan tamu dibatasi pada ruang pamer bunga, teras, dan kebun (maksimal 4 pemain via undangan).
+- **Privasi ruang rumah:** kamar tidur hanya untuk pemilik; area kunjungan tamu dibatasi pada ruang pamer bunga, teras, dan kebun (maksimal 4 tamu via undangan sesuai D-004).
 - **Komunikasi:** gunakan `TextChatService` bawaan Roblox. Tidak ada sistem DM buatan sendiri atau surat teks bebas pada MVP.
 - **Makna bunga & tangkai universal:** seluruh makna bunga dan jumlah tangkai (1–12) diadaptasi agar puitis, hangat, dan ramah untuk persahabatan, keluarga, maupun orang terdekat tanpa nuansa romantis eksplisit.
 - **Kontrol pemain:** pemain dapat menolak hadiah, membatasi undangan rumah, dan memblokir interaksi pemain lain.
@@ -62,7 +62,7 @@ Animasi dibuat di Animation Editor dan ditumpuk (*layered*, prioritas `Action`) 
 | Pantai Seruni | Publik (server sama) | 12 pemain |
 | Toko Bunga & Pondok Pancing | Publik | Bersama |
 | Rumah Pemain | Interior personal (dibuat on-demand, dilepas saat kosong) | Pemilik |
-| Ruang Bunga / Teras / Kebun | Undangan pemilik (validasi server) | Maks. 4 pemain |
+| Ruang Bunga / Teras / Kebun | Undangan pemilik (validasi server) | Pemilik dan maks. 4 tamu |
 
 - `StreamingEnabled = true` wajib aktif; semua skrip client wajib tahan terhadap streaming masuk/keluar objek.
 
@@ -95,24 +95,51 @@ Seluruh objek interaktif di map dihubungkan lewat tag dan atribut berikut (didef
 | Tag | Atribut Wajib | Atribut Opsional | Fungsi |
 | --- | --- | --- | --- |
 | `LioraNPC` | `NpcId` (string) | `HomeZone` (string) | Karakter NPC & titik interaksi |
+| `LioraRoutinePoint` | `NpcId`, `PointId` (string) | — | Tujuan rutinitas milik satu NPC |
 | `LioraShop` | `ShopId` (string) | `DisplayName` (string) | Counter toko (bunga, furnitur, peti ikan) |
 | `LioraJob` | `JobId` (string) | `StationId` (string) | Stasiun pekerjaan (mis. meja rangkai florist) |
 | `LioraFishingSpot` | `SpotId` (string) | `DockName` (string) | Titik melempar kail di dermaga |
-| `LioraFlowerSlot` | `SlotId` (string) | `LightLevel` (number 0..2) | Titik pajang vas/pot bunga |
-| `LioraDecorationSlot` | `SlotId` (string), `SlotCategory` (string) | `DefaultItemId` (string) | Titik dekorasi Curated Anchor |
+| `LioraFlowerSlot` | `SlotId` (string) | `LightLevel` (0, 1 atau 2) | `BasePart` untuk memajang vas/pot bunga |
+| `LioraDecorationSlot` | `SlotId` (string), `SlotCategory` (string) | `DefaultItemId` (string) | `BasePart` seukuran ruang yang disediakan untuk dekorasi |
+| `Tint` | — | — | `BasePart` yang menerima warna varian dekorasi |
 | `LioraDoor` | `DoorId` (string), `TargetDoorId` (string) | `ZoneName` (string), `AccessRule` (string) | Pintu & transisi area |
 | `LioraLamp` | `LampId` (string) | `Warmth` (number) | Lampu jalan/jendela otomatis malam |
 | `LioraSeat` | `SeatId` (string) | `Pose` (string) | Bangku & tempat duduk dermaga |
 
+**Aturan map M0**
+
+- Di `Workspace`, pasang `LioraShop` dengan `ShopId = "florist"` dan minimal satu `LioraFlowerSlot` di rumah starter. Gunakan ID slot stabil seperti `"jendela"`. Nilai `LightLevel` mengikuti posisi fisik (0 teduh, 1 lembut, 2 dekat kaca) dan bernilai 1 jika kosong.
+- Pada salinan rumah saat bermain, server mengisi atribut angka `OwnerUserId` di setiap `LioraFlowerSlot` untuk tampilan interaksi. Kosongkan di Studio. Server mengenali pemilik dari sesi dan data rumah yang dikelolanya sendiri.
+- ID unik per tag pada map awal sebelum kloning. ID slot bunga dan dekorasi boleh sama. Dekorasi memakai `"01"`–`"08"`. Ukur ruang dengan kotak sesuai ukuran dan rotasi part. Tepi boleh bersentuhan. NPC dan dekorasi lengkap baru diperlukan di M2.
+- Setiap NPC yang sudah dipasang perlu setidaknya satu `LioraRoutinePoint` dengan `NpcId` yang cocok. `PointId` unik per NPC dan `StationId` unik per pekerjaan. Pintu harus menuju pintu lain.
+
 **Validasi Map:**
-- *Validator Studio (edit-time)* memeriksa: atribut wajib yang hilang, ID duplikat, pintu tanpa tujuan valid, slot dekorasi bertabrakan, dan NPC tanpa titik rutinitas.
-- *Debug Overlay (runtime)* memantau objek yang belum terikat ulang saat masuk/keluar area `StreamingEnabled`.
+- [Validator Studio](tools/ValidateMap.luau) dalam mode Edit ([panduan](README.md#memeriksa-map-m0-di-studio)) memeriksa: atribut wajib yang hilang, ID duplikat, pintu tanpa tujuan valid, slot dekorasi bertabrakan, dan NPC tanpa titik rutinitas.
+- *Debug Overlay (runtime)* direncanakan untuk memantau objek yang belum terikat ulang saat masuk/keluar area `StreamingEnabled`.
 
 ---
 
 ## 4. Kontrak Data, Persistensi & Hadiah Lintas Server
 
 Seluruh state ekonomi, kepemilikan, hadiah, pertumbuhan bunga, friendship, dan transaksi Robux bersifat **100% server-authoritative** menggunakan **ProfileStore** (`DataStoreService` + session locking).
+
+### Kontrak client dan server M0
+
+Nama di [Remotes.luau](src/shared/Remotes.luau), bentuk data di [Types.luau](src/shared/Types.luau). Setiap fungsi menerima satu tabel kecuali `GetInitialState` yang dipanggil tanpa argumen. Fungsi perubahan mengembalikan `ActionResult`. Server selalu memeriksa bentuk masukan, batas frekuensi, hak akses dan kondisi terkini sebelum mengubah data.
+
+| Fungsi | Masukan | Tanggung jawab server T-003 |
+| --- | --- | --- |
+| `GetInitialState` | — | Kembalikan `InitialStateResult` hanya untuk pemanggil. |
+| `CraftSelfBouquet` | `CraftSelfRequest` | Cek jarak ke florist dan saldo. Mulai umur pada saat pembelian berhasil. |
+| `CraftAndSendBouquet` | `CraftGiftRequest` | Cek jarak, saldo, identitas penerima, izin dan kuota. Buat ID hadiah di server. |
+| `OpenGift` | `OpenGiftRequest` | Buka hadiah di inbox sendiri. Simpan waktu penerimaan dan pembukaan secara terpisah. |
+| `MoveFlower` | `MoveFlowerRequest` | Pindahkan bunga aktif milik sendiri ke tangan (`Carry`), simpan (`Store`), atau pajang (`Slot` + `slotId`). |
+| `WaterFlower`, `DryFlowerToAlbum` | `FlowerRequest` | Validasi status dan kepemilikan. Lepaskan slot atau tangan saat masuk album. |
+
+- Untuk kedua fungsi rangkai, gunakan hasil `FlowerCatalog.quoteBouquet(request.bouquet)` berupa salinan pilihan dan harga katalog. Tolak jika hasil pertama `nil`. Urutan `speciesIds` menentukan posisi 1–12 tangkai. `Bouquet` sudah mekar saat dibuka. `VaseBud` dan `PotBud` berawal dari kuncup.
+- `MoveFlower` menggantikan rancangan `SetFlowerLight`. Server mengecek rumah sendiri, kedekatan dengan slot serta ketersediaannya sebelum melepas posisi lama. Satu slot dan satu tangan masing-masing menampung maksimal satu rangkaian. Saat disimpan atau dibawa, `slotId = nil` dan cahaya kembali ke 1. Server mereplikasi model yang terlihat bersama. Status membawa hanya berlaku selama sesi.
+- Client memasang pendengar `ProfileSnapshot` sebelum meminta data awal dan memakai `ClientSnapshot` dengan `revision` tertinggi dalam sesi. Kirim ulang snapshot kepada pemilik setelah perubahan. `GiftReceived` (`GiftNotification`) dan `GiftStatusUpdated` (`GiftStatusUpdate`) hanya untuk notifikasi. Profil lengkap, data transaksi dan log pembatasan tetap di server.
+- Atribut `WorldClockEpoch` pada `LioraRemotes` menjadi acuan jam desa bersama `Workspace:GetServerTimeNow()`. Bootstrap menunggu nilai tersebut dan mengikuti perubahan atribut. Event `WorldClockSync` dicadangkan. T-004 menggunakan `WorldClock.getSnapshot` untuk interpolasi preset.
 
 ### Skema Profil Pemain (`schemaVersion = 1`)
 ```lua
@@ -153,13 +180,13 @@ Berdasarkan verifikasi source `ProfileStore.luau`:
 1. **`Pending`**: Server memvalidasi saldo & komposisi buket pengirim → memotong saldo → menyimpan entri `Pending` di `outbox` pengirim → menunggu save pengirim berhasil (`OnAfterSave`).
 2. **`Queued`**: Server memanggil `ProfileStore:MessageAsync(recipientKey, giftPayload)`. Jika sukses, status `outbox` naik ke `Queued`.
    - **Aturan retry:** Hanya status `Pending` yang boleh dicoba ulang otomatis pada sesi berikutnya. Status `Queued` **tidak** dikirim ulang otomatis agar tidak membanjiri antrean 1.000 pesan ketika penerima lama tidak login.
-3. **`Delivered`**: Saat penerima online/login, `Profile:MessageHandler` memverifikasi `giftId` belum ada di `processedGiftIds`, `inbox`, maupun `memoryAlbum` → memasukkan hadiah ke `inbox` (belum dibuka) + mencatat `giftId` ke `processedGiftIds` (maks. 256 entri terbaru) → memanggil `processed()`. Setelah `profile.OnAfterSave` memastikan `giftId` tersimpan permanen di `last_saved_data`, server penerima mengirim balik konfirmasi `Delivered` ke pengirim via `MessageAsync`.
+3. **`Delivered`**: Saat penerima online/login, `Profile:MessageHandler` memverifikasi `giftId` belum ada di `processedGiftIds`, `inbox`, `flowers`, maupun `memoryAlbum` → memasukkan hadiah ke `inbox` (belum dibuka) + mencatat `giftId` ke `processedGiftIds` (maks. 256 entri terbaru) → memanggil `processed()`. Setelah `profile.OnAfterSave` memastikan `giftId` tersimpan permanen di `last_saved_data`, server penerima mengirim balik konfirmasi `Delivered` ke pengirim via `MessageAsync`.
 4. **`Opened`**: Penerima membuka hadiah secara manual → hadiah berpindah dari `inbox` ke daftar bunga aktif dengan **`bornAt = openedAt`**, dan konfirmasi `Opened` dikirim ke pengirim.
 
 **Invarian Wajib:**
 - **Umur bunga baru dimulai saat hadiah dibuka (`bornAt = openedAt`).** Hadiah yang dikirim Senin dan dibuka Kamis selalu mulai dari hari ke-1 pada hari Kamis.
 - **Batas anti-spam hadiah:** maksimal **3 hadiah per pengirim ke penerima yang sama per hari UTC**, dan maksimal **20 hadiah keluar total per hari UTC**.
-- **Deduplikasi tahan lama:** pemeriksaan duplikat mengecek 3 tempat (`processedGiftIds` 256 terbaru + `inbox` + `memoryAlbum`), karena keduanya menyimpan `giftId`.
+- **Deduplikasi tahan lama:** server memeriksa empat tempat untuk menemukan `giftId`, yaitu `processedGiftIds` (256 terbaru), `inbox`, `flowers` dan `memoryAlbum`.
 
 ### Transaksi Developer Products (`ProcessReceipt`)
 - Validasi dan pemberian item dilakukan di dalam `MarketplaceService.ProcessReceipt`.

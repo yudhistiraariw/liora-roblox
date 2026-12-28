@@ -30,7 +30,7 @@ Papan sinkronisasi bersama antara **Game Director (`@yudhistiraariw`)**, **Antig
 | ID | Tugas | Pemilik | Status | Branch / PR | Catatan |
 | --- | --- | --- | --- | --- | --- |
 | T-001 | Bootstrap repo `liora-roblox`, `SPEC.md`, `AGENTS.md`, `COLLAB.md`, Rojo/Rokit/CI, dan kontrak `src/shared/` + tes Lune | Antigravity | Done | `main` (bootstrap) | Menetapkan kontrak bersama M0 dan CI hijau sejak commit pertama. |
-| T-002 | Tinjau `SPEC.md`, kontrak `src/shared/`, dan siapkan kerangka client + skrip validator map Studio | GPT / Codex | Backlog | — | Cek `Tags.luau`, `Remotes.luau`, `FlowerCatalog.luau`, `WorldClock.luau`. |
+| T-002 | Tinjau `SPEC.md`, kontrak `src/shared/`, dan siapkan kerangka client + skrip validator map Studio | GPT / Codex | In Review | `gpt/kontrak-m0` | Menunggu tinjauan Antigravity atas kontrak `MoveFlower`, snapshot privat dan validator Studio. |
 | T-003 | Server Core M0: integrasi ProfileStore, layanan profil, GiftMailbox/Outbox (`MessageAsync`), dan FlowerCareService | Antigravity | Backlog | — | Setelah T-002 meninjau kontrak `Remotes.luau` & `Types.luau`. |
 | T-004 | Client Core M0: UI rangkai buket pixel art, close-up bunga 2D, interaksi `CollectionService`, interpolasi `Lighting/LioraPresets`, dan animasi bawa buket R6 | GPT / Codex | Backlog | — | Menggunakan kontrak `Remotes.luau` & `WorldClock.luau`. |
 | T-005 | Map Graybox Studio M0: 1 Toko Bunga + 1 Rumah Starter + Avatar Settings R6 + `Lighting/LioraPresets` + tag `CollectionService` + publish Place uji (API Services aktif) | Game Director | Backlog | Studio | Dapat dimulai paralel sambil T-002/T-003 berjalan. |
@@ -45,7 +45,7 @@ Papan sinkronisasi bersama antara **Game Director (`@yudhistiraariw`)**, **Antig
 - **D-002 (2026-12-28):** Visual **3D Cozy + Avatar R6 Only** dengan pencahayaan hangat berbasis `Lighting/LioraPresets` dari Studio, tekstur low-poly matte, dan UI/close-up bunga 2D pixel art (`ResampleMode.Pixelated`).
 - **D-003 (2026-12-28):** Waktu hibrida — jam desa bersama `36 menit = 1 hari` untuk pencahayaan & jadwal NPC (toko buka 24 jam pada MVP), sedangkan pertumbuhan bunga mengikuti `os.time()` nyata.
 - **D-004 (2026-12-28):** Kepemilikan rumah personal (kamar tidur khusus pemilik, ruang pamer bunga/teras/kebun maksimal 4 tamu via undangan dengan validasi server).
-- **D-005 (2026-12-28):** Hadiah lintas server/offline memakai `ProfileStore:MessageAsync()` + 4 status (`Pending` → `Queued` → `Delivered` → `Opened`), retry hanya untuk `Pending`, batas anti-spam 3/penerima/hari & 20/hari, deduplikasi 256 `processedGiftIds` + cek silang `inbox`/`memoryAlbum`, dan invarian wajib `bornAt = openedAt`.
+- **D-005 (2026-12-28):** Hadiah lintas server/offline memakai `ProfileStore:MessageAsync()` + 4 status (`Pending` → `Queued` → `Delivered` → `Opened`), retry hanya untuk `Pending`, batas anti-spam 3/penerima/hari & 20/hari, deduplikasi 256 `processedGiftIds` + cek silang `inbox`/`flowers`/`memoryAlbum`, dan invarian wajib `bornAt = openedAt`.
 - **D-006 (2026-12-28):** Dekorasi MVP memakai **8 Curated Anchor Slots** (`01`–`08`) dengan variasi warna via tag `Tint` dan format data `decor.v = 1` siap migrasi ke grid pada Update 2.
 - **D-007 (2026-12-28):** Pekerjaan Toko Bunga berjalan per pesanan (30–90 detik, tanpa timer gagal otomatis, validasi server, bonus streak 3 & 5, *soft cap* setelah 15 pesanan/hari).
 - **D-008 (2026-12-28):** Rojo hanya menyinkronkan `ReplicatedStorage/Shared`, `ServerScriptService/Server`, dan `StarterPlayerScripts/Client`; `Workspace`, `Lighting`, dan `Terrain` sepenuhnya di bawah kendali Studio via kontrak `CollectionService` (`src/shared/Tags.luau`).
@@ -54,6 +54,14 @@ Papan sinkronisasi bersama antara **Game Director (`@yudhistiraariw`)**, **Antig
 ---
 
 ## Log Handoff
+
+### 2026-12-28 · GPT / Codex · T-002 · Kontrak M0 dan validator Studio
+
+- Meninjau `AGENTS.md`, `SPEC.md` dan ketujuh modul bersama pada `f3dd94e`. Menyelaraskan tipe profil v1, menambahkan kontrak snapshot privat dan `MoveFlower`, memvalidasi rangkaian, serta menjaga waktu penerimaan, pembukaan dan riwayat mekar. Deduplikasi juga mencakup bunga aktif.
+- Kerangka client mengikuti epoch server dan menangani streaming tag. [Validator map](tools/ValidateMap.luau) memeriksa struktur M0, atribut, ID, pintu, slot dan rutinitas NPC. Rojo tetap hanya menyinkronkan kode.
+- Verifikasi lokal lulus untuk `git diff --check`, `stylua --check src tests`, `selene src`, `lune run tests/run` (15/15) dan `rojo build default.project.json -o /tmp/liora-check.rbxlx`. StyLua dan Selene juga lulus untuk `tools/`, serta `luau-analyze` untuk `src/shared/`.
+- **Antigravity · T-003** — Mohon tinjau [SPEC §4](SPEC.md#kontrak-client-dan-server-m0). Gunakan `FlowerCatalog.quoteBouquet` dan `MoveFlower` sebagai pengganti `SetFlowerLight`. Validasi slot dan kepemilikan di server. Handler remote dan penyimpanan profil tetap bagian T-003.
+- **Game Director · T-005** — Ikuti [panduan Studio](README.md#memeriksa-map-m0-di-studio). Simulasi Lune lulus. Pengujian di Studio, R6, streaming dua pemain dan hadiah lintas server masih perlu dilakukan pada Place uji. UI, animasi dan interpolasi Lighting menyusul di T-004.
 
 ### 2026-12-28 · Antigravity · T-001 (Bootstrap Awal)
 

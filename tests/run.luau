@@ -46,6 +46,7 @@ local function makeEmptyProfile(): ProfileData
 	return {
 		schemaVersion = 1,
 		coins = 100,
+		inventory = { flowers = {}, fish = {}, furniture = {} },
 		flowers = {},
 		inbox = {},
 		outbox = {},
@@ -53,6 +54,9 @@ local function makeEmptyProfile(): ProfileData
 		giftRateLog = { dayKey = "", totalSent = 0, byRecipient = {} },
 		memoryAlbum = {},
 		decor = { v = 1, slots = {} },
+		jobs = { florist = { reputation = 0, dailyDayKey = "", dailyCompleted = 0 } },
+		npcs = {},
+		miso = { lastFedAt = 0, lastPetAt = 0, mood = 100 },
 		processedReceipts = {},
 	}
 end
@@ -136,9 +140,11 @@ test("Invarian umur bunga: hadiah yang dibuka 3 hari kemudian tetap mulai hari k
 	local opened, flower = GiftState.openGift(profile, "gift_001", thursday)
 	assertEq(opened, true, "hadiah berhasil dibuka")
 	assert(flower ~= nil, "flower instance terbuat")
+	assertEq(flower.receivedAt, monday + 10, "waktu masuk inbox dipertahankan")
 	assertEq(flower.bornAt, thursday, "bornAt harus sama dengan openedAt")
 
 	local evalOnOpen = FlowerCare.evaluate(flower, thursday)
+	assertEq(evalOnOpen.stage, 2, "buket siap mekar saat dibuka")
 	assertEq(evalOnOpen.ageDays, 0, "umur hari ke-0 saat baru dibuka")
 	assertEq(evalOnOpen.freshness, 100, "kesegaran penuh saat baru dibuka")
 	assertEq(evalOnOpen.wilted, false, "tidak boleh layu sebelum dibuka")
@@ -176,7 +182,7 @@ end)
 test("GiftState deduplikasi tetap aman meski giftId tergusur dari buffer 256", function()
 	local profile = makeEmptyProfile()
 	local now = 1700000000
-	local sampleGift = {
+	local sampleGift: Types.GiftRecord = {
 		giftId = "gift_old_001",
 		senderUserId = 101,
 		senderName = "Alya",
@@ -210,6 +216,7 @@ test("GiftState deduplikasi tetap aman meski giftId tergusur dari buffer 256", f
 	local opened, flower = GiftState.openGift(profile, "gift_old_001", now + 600)
 	assertEq(opened, true, "dibuka")
 	assert(flower ~= nil, "bunga ada")
+	assertEq(GiftState.receiveGift(profile, sampleGift, now + 700), false, "duplikat saat dirawat")
 	table.clear(profile.flowers)
 	table.insert(profile.memoryAlbum, FlowerCare.toMemoryAlbumEntry(flower, now, now + 900, 100))
 	assertEq(
@@ -226,7 +233,89 @@ test("Kontrak Tags dan Remotes lengkap dan konsisten", function()
 	assert(Tags.Schemas[Tags.Names.DecorationSlot] ~= nil, "skema DecorationSlot ada")
 	assertEq(Remotes.FolderName, "LioraRemotes", "folder Remotes")
 	assert(Remotes.Functions.CraftAndSendBouquet ~= nil, "remote kirim buket ada")
+	for _, tag in pairs(Tags.Names :: { [string]: string }) do
+		assertEq(Tags.Schemas[tag].tag, tag)
+	end
+	assertEq(Remotes.Functions.MoveFlower, "MoveFlower")
+	assertEq(Remotes.Attributes.WorldClockEpoch, "WorldClockEpoch")
 end)
+
+test("Katalog memvalidasi input remote dan hanya menyalin pilihan katalog", function()
+	local input: any = {
+		format = "Bouquet",
+		speciesIds = { "mawar_merah", "daisy_putih", "mawar_merah" },
+		wrapId = "kraft",
+		ribbonId = "twine",
+		price = -1,
+	}
+	local spec, price = FlowerCatalog.quoteBouquet(input)
+	assert(spec and (spec :: any).price == nil)
+	assertEq(price, 28)
+	input.speciesIds[2] = "mawar_merah"
+	assertEq(spec.speciesIds[2], "daisy_putih")
+	assertEq(FlowerCatalog.quoteBouquet(false), nil)
+	input.format = "bebas"
+	assertEq(FlowerCatalog.quoteBouquet(input), nil)
+	input.format = "PotBud"
+	input.speciesIds = table.create(12, "daisy_putih")
+	assert(FlowerCatalog.quoteBouquet(input) ~= nil)
+	for _, bad in ipairs({
+		false,
+		"mawar_merah",
+		{ true },
+		{ "daisy_putih", [3] = "mawar_merah" },
+		{ "mawar_merah", extra = 1 },
+		table.create(13, "daisy_putih"),
+	}) do
+		input.speciesIds = bad
+		assertEq(FlowerCatalog.quoteBouquet(input), nil)
+	end
+end)
+
+test("Transisi tujuh fase tepat di batas jam dan kontinu melewati tengah malam", function()
+	local phases =
+		{ "Dawn", "Morning", "Midday", "Afternoon", "GoldenHour", "Evening", "LateNight" }
+	local epoch = 1700000000
+	assertEq(#WorldClock.Phases, #phases)
+	for index, hour in ipairs({ 5, 7, 11, 15, 17, 19, 23 }) do
+		local snapshot = WorldClock.getSnapshot(epoch + hour * 90, epoch)
+		assertEq(snapshot.phase, phases[index])
+		assertEq(snapshot.nextPhase, phases[index % #phases + 1])
+		assertEq(snapshot.alpha, 0)
+	end
+	local midnight = WorldClock.getSnapshot(epoch + 2160, epoch)
+	assertEq(midnight.alpha, 1 / 6)
+	assertEq(midnight.nextPhase, "Dawn")
+	assert(WorldClock.getSnapshot(epoch - 0.1, epoch).alpha < midnight.alpha)
+end)
+
+test("Kuncup, penyiraman dan riwayat mekar mempertahankan data penempatan", function()
+	local bornAt = 1700000000
+	local flower = FlowerCare.createFromBouquet("a", {
+		format = "VaseBud",
+		wrapId = "kraft",
+		ribbonId = "twine",
+		speciesIds = { "daisy_putih" },
+	}, bornAt)
+	flower.slotId = "jendela"
+	flower.receivedAt = bornAt - 100
+	local bloom = bornAt + 43200
+	assertEq(FlowerCare.evaluate(flower, bloom - 1).stage, 1)
+	assertEq(FlowerCare.evaluate(flower, bloom).stage, 2)
+	assertEq(FlowerCare.toMemoryAlbumEntry(flower, bornAt, bloom - 1).firstBloomedAt, nil)
+	local watered = FlowerCare.water(flower, bloom)
+	assertEq(watered.slotId, "jendela")
+	assertEq(watered.freshness, FlowerCare.evaluate(watered, bloom).freshness)
+	assertEq(flower.lastCaredAt, bornAt)
+	local entry = FlowerCare.toMemoryAlbumEntry(watered, bornAt, bloom + 1)
+	assertEq(entry.receivedAt, bornAt - 100)
+	assertEq(entry.firstBloomedAt, bloom)
+end)
+
+local testClient = require("./Client")
+testClient(test)
+local testStudio = require("./Studio")
+testStudio(test)
 
 print(string.format("Selesai: %d lulus, %d gagal.", passed, failed))
 if failed > 0 then

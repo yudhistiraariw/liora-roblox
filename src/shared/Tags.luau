@@ -12,6 +12,7 @@ export type TagSchema = {
 
 local Tags = {
 	NPC = "LioraNPC",
+	RoutinePoint = "LioraRoutinePoint",
 	Shop = "LioraShop",
 	Job = "LioraJob",
 	FishingSpot = "LioraFishingSpot",
@@ -29,6 +30,12 @@ local Schemas: { [string]: TagSchema } = {
 		requiredAttributes = { "NpcId" },
 		optionalAttributes = { "HomeZone" },
 		description = "Karakter NPC dan titik interaksi dialog.",
+	},
+	[Tags.RoutinePoint] = {
+		tag = Tags.RoutinePoint,
+		requiredAttributes = { "NpcId", "PointId" },
+		optionalAttributes = {},
+		description = "Tujuan rutinitas unik per NPC.",
 	},
 	[Tags.Shop] = {
 		tag = Tags.Shop,
@@ -51,7 +58,7 @@ local Schemas: { [string]: TagSchema } = {
 	[Tags.FlowerSlot] = {
 		tag = Tags.FlowerSlot,
 		requiredAttributes = { "SlotId" },
-		optionalAttributes = { "LightLevel" },
+		optionalAttributes = { "LightLevel", "OwnerUserId" },
 		description = "Titik meletakkan vas atau pot bunga di rumah.",
 	},
 	[Tags.DecorationSlot] = {
@@ -78,9 +85,17 @@ local Schemas: { [string]: TagSchema } = {
 		optionalAttributes = { "Pose" },
 		description = "Bangku desa atau dudukan dermaga.",
 	},
+	[Tags.Tint] = {
+		tag = Tags.Tint,
+		requiredAttributes = {},
+		optionalAttributes = {},
+		description = "Bagian dekorasi yang mengikuti warna varian.",
+	},
 }
 
 return {
+	FloristShopId = "florist",
+	DefaultLightLevel = 1,
 	Names = Tags,
 	Schemas = Schemas,
 	LightingPresetFolderName = "LioraPresets",

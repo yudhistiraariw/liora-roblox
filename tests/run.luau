@@ -314,11 +314,11 @@ test("Kuncup, penyiraman dan riwayat mekar mempertahankan data penempatan", func
 end)
 
 local testClient = require("./Client")
-testClient(test)
 local testStudio = require("./Studio")
 testStudio(test)
 local testServer = require("./Server")
-testServer(test)
+local createHarness = testServer(test)
+testClient(test, createHarness)
 
 print(string.format("Selesai: %d lulus, %d gagal.", passed, failed))
 if failed > 0 then

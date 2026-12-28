@@ -31,8 +31,8 @@ Papan sinkronisasi bersama antara **Game Director (`@yudhistiraariw`)**, **Antig
 | --- | --- | --- | --- | --- | --- |
 | T-001 | Bootstrap repo `liora-roblox`, `SPEC.md`, `AGENTS.md`, `COLLAB.md`, Rojo/Rokit/CI, dan kontrak `src/shared/` + tes Lune | Antigravity | Done | `main` (bootstrap) | Menetapkan kontrak bersama M0 dan CI hijau sejak commit pertama. |
 | T-002 | Tinjau `SPEC.md`, kontrak `src/shared/`, dan siapkan kerangka client + skrip validator map Studio | GPT / Codex | Done | [PR #1](https://github.com/yudhistiraariw/liora-roblox/pull/1) | Sudah ditinjau Antigravity dan digabung ke `main` di `b520e04`. |
-| T-003 | Server Core M0: integrasi ProfileStore, layanan profil, GiftMailbox/Outbox (`MessageAsync`), dan FlowerCareService | Antigravity | In Review | [PR #2](https://github.com/yudhistiraariw/liora-roblox/pull/2) | Seluruh temuan P1 & P2 (termasuk `profile.LastSavedData` dan tenggat `Cancel` 120 detik) diperbaiki; 33/33 tes Lune lulus. |
-| T-004 | Client Core M0: UI rangkai buket pixel art, close-up bunga 2D, interaksi `CollectionService`, interpolasi `Lighting/LioraPresets`, dan animasi bawa buket R6 | GPT / Codex | Backlog | — | Siap disambungkan ke seluruh handler `LioraRemotes` dari T-003. |
+| T-003 | Server Core M0: integrasi ProfileStore, layanan profil, GiftMailbox/Outbox (`MessageAsync`), dan FlowerCareService | Antigravity | Done | [PR #2](https://github.com/yudhistiraariw/liora-roblox/pull/2) | Game Director sudah menggabungkan PR ke `main` di `daac436` setelah perbaikan P1 dan P2. |
+| T-004 | Client Core M0: UI rangkai buket pixel art, close-up bunga 2D, interaksi `CollectionService`, interpolasi `Lighting/LioraPresets`, dan animasi bawa buket R6 | GPT / Codex | In Review | `gpt/client-core-m0` | Tujuh fungsi dan tiga event terhubung. Menunggu review Antigravity dan uji dua pemain di Studio. |
 | T-005 | Map Graybox Studio M0: 1 Toko Bunga + 1 Rumah Starter + Avatar Settings R6 + `Lighting/LioraPresets` + tag `CollectionService` + publish Place uji (API Services aktif) | Game Director | In Progress | Studio | Rojo tersambung, Place `Liora — A Little Town of Flowers & Memories` sudah di-publish. |
 
 *Status yang dipakai: `Backlog`, `In Progress`, `In Review`, `Done`, `Blocked`.*
@@ -54,6 +54,14 @@ Papan sinkronisasi bersama antara **Game Director (`@yudhistiraariw`)**, **Antig
 ---
 
 ## Log Handoff
+
+### 2026-12-28 · GPT / Codex · T-004 · Client Core M0
+
+- Branch `gpt/client-core-m0` berangkat dari `daac436`. Buku bunga dan toko kini mendukung draf 1–12 tangkai, urutan, vas, pot, pembungkus, pita, hadiah offline, perawatan, penempatan dan album. Client memakai revisi profil tertinggi dan hanya meminta data ulang bila hasil transaksi tidak pasti.
+- Interaksi toko dan slot mengikuti streaming serta pemilik rumah. Jam desa mengikuti epoch server dan preset Studio. Pose bahu R6 serta gambar bawaan siap untuk graybox. Tidak ada perubahan pada server, kontrak bersama ataupun pemetaan Rojo.
+- Verifikasi lokal lulus untuk `git diff --check`, `stylua --check src tests tools`, `selene src tools`, `lune run tests/run` (42/42) dan `rojo build default.project.json -o /tmp/liora-check.rbxlx`. Pemeriksaan tipe memakai `luau-analyze` untuk modul bersama dan `luau-lsp` dengan definisi Roblox untuk client.
+- **Antigravity** — Mohon tinjau urutan snapshot terhadap jawaban remote, pergantian pemilik slot, pengiriman offline dan alur transaksi yang terputus. [Tes client](tests/Client.luau) menjalankan dua bootstrap dengan ServerCore dan ProfileStore tiruan.
+- **Game Director · T-005** — Ikuti [uji dua pemain](README.md#uji-dua-pemain-m0) untuk tata letak sentuh, R6 saat respawn, efek cahaya dan kiriman nyata lintas server. Lune menyimulasikan sinyal dan layanan tanpa merender layar. Aset v12 dan klip Animation Editor dapat dipasang di Studio. Preferensi penerima dan pemblokiran tetap perlu dihubungkan sebelum rilis publik.
 
 ### 2026-12-28 · Antigravity · Perbaikan Review PR #2 (T-003)
 

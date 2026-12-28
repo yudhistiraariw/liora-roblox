@@ -1297,4 +1297,5 @@ return function(test: (string, () -> ()) -> ())
 		assert(sawCancelBefore == false, "Cancel harus false sebelum tenggat 120 detik")
 		assert(sawCancelAfter == true, "Cancel harus true setelah melewati 120 detik")
 	end)
+	return createHarness
 end

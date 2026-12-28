@@ -1,55 +1,59 @@
 --!strict
 
-local CollectionService = game:GetService("CollectionService")
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local RunService = game:GetService("RunService")
+local collection = game:GetService("CollectionService")
+local storage = game:GetService("ReplicatedStorage")
+local run = game:GetService("RunService")
+local players = game:GetService("Players")
+local shared = storage:WaitForChild("Shared")
 
-local Shared = ReplicatedStorage:WaitForChild("Shared")
-Shared:WaitForChild("Types") -- require relatif di WorldClock tidak menunggu replikasi
-local Remotes = require(Shared:WaitForChild("Remotes") :: ModuleScript)
-local Tags = require(Shared:WaitForChild("Tags") :: ModuleScript)
-local WorldClock = require(Shared:WaitForChild("WorldClock") :: ModuleScript)
-local bindTag = require(script:WaitForChild("TagBinder") :: ModuleScript)
-
-local remoteFolder = ReplicatedStorage:WaitForChild(Remotes.FolderName)
-local epochKey = Remotes.Attributes.WorldClockEpoch
-local function syncClock()
-	local epoch = remoteFolder:GetAttribute(epochKey)
-	if typeof(epoch) == "number" then
-		local snapshot = WorldClock.getSnapshot(workspace:GetServerTimeNow(), epoch)
-		print(string.format("[Liora] Jam desa %.2f, fase %s", snapshot.villageHour, snapshot.phase))
-	end
+-- require relatif tidak menunggu replikasi modul saudara.
+for _, name in ipairs({ "Types", "FlowerCatalog", "Tags" }) do
+	shared:WaitForChild(name)
 end
+local tags = require(shared:WaitForChild("Tags"))
+local remotes = require(shared:WaitForChild("Remotes"))
+local clock = require(shared:WaitForChild("WorldClock"))
+local folder = storage:WaitForChild(remotes.FolderName)
+local debugScript = if run:IsStudio() then script else nil
+local journal = require(script:WaitForChild("Journal"))
+local sync = require(script:WaitForChild("ClientSync"))
+local prompts = require(script:WaitForChild("WorldPrompts"))
+local daylight = require(script:WaitForChild("Daylight"))
+local carry = require(script:WaitForChild("CarryPose"))
+local bind = require(script:WaitForChild("TagBinder"))
+local view = journal.new({
+	players = players,
+	playerGui = players.LocalPlayer:WaitForChild("PlayerGui"),
+	input = game:GetService("UserInputService"),
+	debugScript = debugScript,
+	remotes = remotes,
+	catalog = require(shared:WaitForChild("FlowerCatalog")),
+	care = require(shared:WaitForChild("FlowerCare")),
+	paper = require(script:WaitForChild("Paper")),
+	art = require(script:WaitForChild("FlowerArt")),
+	florist = require(script:WaitForChild("Florist")),
+	book = require(script:WaitForChild("FlowerBook")),
+	atlas = storage:FindFirstChild("LioraArt"),
+})
 
--- Folder dapat muncul sebelum atributnya. Jangan menggunakan waktu lokal HP.
-local clockConnection = remoteFolder:GetAttributeChangedSignal(epochKey):Connect(syncClock)
-syncClock()
-
--- T-004 memasang interaksi pada callback yang sama. Hitungan ini hanya untuk
--- memeriksa stream-in/out di Studio, tanpa loop per frame di perangkat pemain.
-local unbind: { () -> () } = {}
-if RunService:IsStudio() then
-	for _, tag in ipairs({ Tags.Names.Shop, Tags.Names.FlowerSlot }) do
-		local key = "Bound_" .. tag
-		local count = 0
-		script:SetAttribute(key, count)
-		table.insert(
-			unbind,
-			bindTag(CollectionService, tag, function(_instance: Instance)
-				count += 1
-				script:SetAttribute(key, count)
-				return function()
-					count -= 1
-					script:SetAttribute(key, count)
-				end
-			end)
-		)
-	end
-end
-
+local client = sync.connect(folder, remotes, view, task)
+view.submit = client.submit
+local stopPrompts =
+	prompts.connect(collection, tags, bind, players.LocalPlayer.UserId, view, debugScript)
+local stopClock = daylight.connect(
+	run,
+	game:GetService("Lighting"),
+	folder,
+	remotes.Attributes.WorldClockEpoch,
+	tags.LightingPresetFolderName,
+	clock,
+	view.clock
+)
+local stopPose = carry.connect(players, run, storage:FindFirstChild("LioraCarryR6"))
 script.Destroying:Connect(function()
-	clockConnection:Disconnect()
-	for _, stop in ipairs(unbind) do
-		stop()
-	end
+	client.destroy()
+	stopPrompts()
+	stopClock()
+	stopPose()
+	view.destroy()
 end)

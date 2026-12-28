@@ -32,11 +32,11 @@ jobs:
 
       - name: Check formatting (StyLua)
         run: |
-          stylua --check src tests
+          stylua --check src tests tools
 
       - name: Lint Luau (Selene)
         run: |
-          selene src
+          selene src tools
 
       - name: Run pure simulation tests (Lune)
         run: |

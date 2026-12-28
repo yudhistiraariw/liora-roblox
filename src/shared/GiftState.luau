@@ -4,7 +4,7 @@
 -- Menjamin:
 -- 1. Batas anti-spam (3 hadiah per penerima/hari, maks 20 hadiah keluar/hari).
 -- 2. Retry otomatis HANYA untuk status Pending, tidak pernah untuk Queued.
--- 3. Deduplikasi aman lewat ring buffer 256 processedGiftIds + cek silang inbox & memoryAlbum.
+-- 3. Deduplikasi aman lewat ring buffer 256 processedGiftIds + cek silang inbox, bunga aktif & memoryAlbum.
 -- 4. Umur bunga (bornAt) selalu dimulai pada openedAt saat hadiah dibuka.
 
 local FlowerCare = require("./FlowerCare")
@@ -138,7 +138,7 @@ function GiftState.transitionOutbox(
 	}
 end
 
--- Cek duplikasi di 3 tempat: ring buffer 256 terakhir + inbox + memoryAlbum + bunga aktif.
+-- Cek duplikasi di 4 tempat: ring buffer 256 terakhir + inbox + memoryAlbum + bunga aktif.
 function GiftState.isDuplicateGift(profile: ProfileData, giftId: string): boolean
 	for _, item in ipairs(profile.processedGiftIds) do
 		if item.id == giftId then
@@ -238,6 +238,7 @@ function GiftState.openGift(
 		targetGift.senderName
 	)
 
+	flower.receivedAt = targetGift.deliveredAt
 	table.insert(profile.flowers, flower)
 	return true, flower, nil
 end

@@ -35,6 +35,7 @@ export type SignalLike<T...> = {
 
 export type ProfileHandle = {
 	Data: ProfileData,
+	LastSavedData: ProfileData,
 	IsActive: (self: ProfileHandle) -> boolean,
 	Save: (self: ProfileHandle) -> (),
 	EndSession: (self: ProfileHandle) -> (),
@@ -89,6 +90,7 @@ export type ServerDeps = {
 	spawn: ((() -> ()) -> ())?,
 	actionCooldownSeconds: number?,
 	readCooldownSeconds: number?,
+	sessionLoadTimeoutSeconds: number?,
 }
 
 type PlayerSession = {
@@ -114,6 +116,7 @@ type PlayerSession = {
 
 local DEFAULT_ACTION_COOLDOWN = 0.2
 local DEFAULT_READ_COOLDOWN = 0
+local DEFAULT_SESSION_LOAD_TIMEOUT = 120
 
 local ACK_RANK: { [string]: number } = {
 	Delivered = 1,
@@ -238,6 +241,7 @@ function ServerCore.new(deps: ServerDeps)
 
 	local actionCooldown = deps.actionCooldownSeconds or DEFAULT_ACTION_COOLDOWN
 	local readCooldown = deps.readCooldownSeconds or DEFAULT_READ_COOLDOWN
+	local sessionLoadTimeout = deps.sessionLoadTimeoutSeconds or DEFAULT_SESSION_LOAD_TIMEOUT
 	local allowStudioTestIds = deps.allowStudioTestIds == true
 	local spawnTask = deps.spawn or function(fn: () -> ())
 		task.spawn(fn)
@@ -524,9 +528,10 @@ function ServerCore.new(deps: ServerDeps)
 		pendingLogins[userId] = token
 
 		local key = ProfileSchema.profileKey(userId)
+		local loadDeadline = deps.clock() + sessionLoadTimeout
 		local profile = deps.store:StartSessionAsync(key, {
 			Cancel = function()
-				return pendingLogins[userId] ~= token
+				return pendingLogins[userId] ~= token or deps.clock() >= loadDeadline
 			end,
 		})
 
@@ -565,7 +570,7 @@ function ServerCore.new(deps: ServerDeps)
 			carriedFlowerId = nil,
 			lastActionAt = -actionCooldown,
 			lastReadAt = -readCooldown,
-			lastSavedData = profile.Data,
+			lastSavedData = profile.LastSavedData,
 			isBootstrapping = true,
 			bootstrapNeedsSnapshot = false,
 			bootstrapNeedsSave = false,

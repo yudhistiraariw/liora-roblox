@@ -155,6 +155,7 @@ local function createMockStore()
 
 		local profile = {
 			Data = data,
+			LastSavedData = deepCopy(data),
 			_active = true,
 			_handlers = {} :: { (any, () -> ()) -> () },
 			_locked = {} :: { [number]: boolean },
@@ -191,7 +192,8 @@ local function createMockStore()
 
 			local saved = deepCopy(self.Data)
 			persistedData[key] = saved
-			onAfterSave.fire(deepCopy(saved))
+			self.LastSavedData = deepCopy(saved)
+			onAfterSave.fire(self.LastSavedData)
 		end
 
 		function profile:EndSession()
@@ -1139,4 +1141,160 @@ return function(test: (string, () -> ()) -> ())
 			assert(afterSlot.state.flowers[1].slotId == "jendela")
 		end
 	)
+
+	test("Regresi P1: hadiah offline menunggu bukti simpan sebelum mengirim Delivered", function()
+		local h = createHarness()
+		local c = h.core
+		assert(c.onPlayerAdded(101, "Alya"))
+		h.nearFlorist[101] = true
+		assert(c.craftAndSendBouquet(101, { bouquet = sampleBouquet, recipientUserId = 202 }).ok)
+
+		local start, commit: (() -> ())? = h.store.StartSessionAsync, nil
+		h.store.StartSessionAsync = function(self, ...)
+			local p = start(self, ...)
+			local save = p.Save
+			p.Save = function()
+				commit = function()
+					save(p)
+				end
+			end
+			return p
+		end
+
+		assert(c.onPlayerAdded(202, "Budi"))
+		local beforeState = c.getInitialState(101)
+		assert(beforeState.ok == true)
+		local before = beforeState.state.outbox[1].status
+		assert(commit ~= nil, "Save harus terjadwal")
+		commit()
+		local afterState = c.getInitialState(101)
+		assert(afterState.ok == true)
+		local after = afterState.state.outbox[1].status
+		assert(before == "Queued" and after == "Delivered", before .. " -> " .. after)
+	end)
+
+	test(
+		"Regresi P1: batch 20 hadiah offline mengirim 0 ACK sebelum save dan 20 setelah commit",
+		function()
+			local h = createHarness()
+			for i = 1, 20 do
+				h.store:MessageAsync(ProfileSchema.profileKey(202), {
+					kind = "Gift",
+					giftId = "held_batch_" .. tostring(i),
+					senderUserId = 2000 + i,
+					senderName = "Pengirim" .. tostring(i),
+					recipientUserId = 202,
+					bouquet = sampleBouquet,
+					sentAt = 1700000000 + i,
+				})
+			end
+
+			local start, commit: (() -> ())? = h.store.StartSessionAsync, nil
+			h.store.StartSessionAsync = function(self, ...)
+				local p = start(self, ...)
+				local save = p.Save
+				p.Save = function()
+					commit = function()
+						save(p)
+					end
+				end
+				return p
+			end
+
+			local callsBeforeLogin = h.store.messageAsyncCalls
+			assert(h.core.onPlayerAdded(202, "Budi"))
+			assert(
+				h.store.messageAsyncCalls - callsBeforeLogin == 0,
+				"Tidak boleh ada ACK sebelum Save commit"
+			)
+			assert(commit ~= nil)
+			commit()
+			assert(
+				h.store.messageAsyncCalls - callsBeforeLogin == 20,
+				"Tepat 20 ACK dikirim setelah Save commit"
+			)
+		end
+	)
+
+	test(
+		"Regresi P1: membuka hadiah sebelum save commit tidak mengirim Opened lebih awal",
+		function()
+			local queue: { () -> () } = {}
+			local h = createHarness({
+				spawn = function(fn: () -> ())
+					table.insert(queue, fn)
+				end,
+			})
+			local function drainAll()
+				while #queue > 0 do
+					local fn = table.remove(queue, 1)
+					if fn ~= nil then
+						fn()
+					end
+				end
+			end
+
+			assert(h.core.onPlayerAdded(101, "Alya"))
+			h.nearFlorist[101] = true
+			assert(
+				h.core.craftAndSendBouquet(101, { bouquet = sampleBouquet, recipientUserId = 202 }).ok
+			)
+			drainAll() -- Alya -> antrean Budi (status Queued)
+
+			local start = h.store.StartSessionAsync
+			local commits: { () -> () } = {}
+			h.store.StartSessionAsync = function(self, ...)
+				local p = start(self, ...)
+				local save = p.Save
+				p.Save = function()
+					table.insert(commits, function()
+						save(p)
+					end)
+				end
+				return p
+			end
+
+			assert(h.core.onPlayerAdded(202, "Budi"))
+			local budiInit = h.core.getInitialState(202)
+			assert(budiInit.ok == true and #budiInit.state.inbox == 1)
+
+			-- Buka hadiah sebelum save pertama commit, lalu jalankan seluruh tugas tertunda
+			h.stepClock(1)
+			assert(h.core.openGift(202, { giftId = budiInit.state.inbox[1].giftId }).ok)
+			drainAll()
+
+			local beforeCommit = h.core.getInitialState(101)
+			assert(beforeCommit.ok == true)
+			assert(
+				beforeCommit.state.outbox[1].status == "Queued",
+				"Status pengirim harus tetap Queued sebelum save commit, dapat "
+					.. beforeCommit.state.outbox[1].status
+			)
+
+			-- Commit save -> baru mengirim Opened
+			assert(#commits > 0)
+			commits[#commits]()
+			drainAll()
+
+			local afterCommit = h.core.getInitialState(101)
+			assert(afterCommit.ok == true and afterCommit.state.outbox[1].status == "Opened")
+		end
+	)
+
+	test("Regresi P2: batas waktu pemuatan profil memicu Cancel setelah 120 detik", function()
+		local h = createHarness()
+		local sawCancelBefore = true
+		local sawCancelAfter = false
+		h.store.StartSessionAsync = function(_self, _key: string, params: any)
+			assert(params ~= nil and type(params.Cancel) == "function")
+			sawCancelBefore = params.Cancel()
+			h.stepClock(120)
+			sawCancelAfter = params.Cancel()
+			return nil
+		end
+
+		assert(h.core.onPlayerAdded(404, "Dina") == false)
+		assert(sawCancelBefore == false, "Cancel harus false sebelum tenggat 120 detik")
+		assert(sawCancelAfter == true, "Cancel harus true setelah melewati 120 detik")
+	end)
 end

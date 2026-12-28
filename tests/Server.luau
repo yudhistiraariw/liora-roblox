@@ -236,7 +236,13 @@ local function createMockStore()
 	return store
 end
 
-local function createHarness(options: { allowStudioTestIds: boolean? }?)
+local function createHarness(options: {
+	allowStudioTestIds: boolean?,
+	validateRecipientUserId: ((number) -> boolean)?,
+	canSendToRecipient: ((number, number) -> (boolean, string?))?,
+	readCooldownSeconds: number?,
+	spawn: ((() -> ()) -> ())?,
+}?)
 	local store = createMockStore()
 	local nowTime = 1700000000
 	local clockTime = 100
@@ -308,11 +314,16 @@ local function createHarness(options: { allowStudioTestIds: boolean? }?)
 			idCounter += 1
 			return prefix .. "_" .. tostring(idCounter)
 		end,
+		validateRecipientUserId = if options ~= nil then options.validateRecipientUserId else nil,
+		canSendToRecipient = if options ~= nil then options.canSendToRecipient else nil,
 		allowStudioTestIds = if options ~= nil then options.allowStudioTestIds else false,
 		actionCooldownSeconds = 0.2,
-		spawn = function(fn: () -> ())
-			fn()
-		end,
+		readCooldownSeconds = if options ~= nil then options.readCooldownSeconds else 0,
+		spawn = if options ~= nil and options.spawn ~= nil
+			then options.spawn
+			else function(fn: () -> ())
+				fn()
+			end,
 	})
 
 	return {
@@ -598,6 +609,534 @@ return function(test: (string, () -> ()) -> ())
 				recipientUserId = -2,
 			})
 			assert(badId.ok == false, "ID negatif ditolak di produksi")
+		end
+	)
+
+	test(
+		"Pembacaan awal dibatasi terpisah dari aksi pemain dan pendingGiftAcks tidak bocor",
+		function()
+			local h = createHarness({ readCooldownSeconds = 0.1 })
+			assert(h.core.onPlayerAdded(101, "Alya"))
+			h.nearFlorist[101] = true
+
+			local firstRead = h.core.getInitialState(101)
+			assert(firstRead.ok == true)
+			assert((firstRead.state :: any).pendingGiftAcks == nil, "pendingGiftAcks tetap privat")
+
+			-- Baca kedua langsung tanpa jeda ditolak, tetapi aksi CraftSelfBouquet tetap langsung diterima
+			assert(h.core.getInitialState(101).ok == false)
+			assert(h.core.craftSelfBouquet(101, { bouquet = sampleBouquet }).ok == true)
+		end
+	)
+
+	-- Regresi P1 #1: reproduksi persis review Codex untuk ACK Delivered & Opened.
+	for _, expected in ipairs({ "Delivered", "Opened" }) do
+		test(
+			"Regresi P1: ACK " .. expected .. " pulih setelah keluar saat save tertunda",
+			function()
+				local h = createHarness()
+				local c = h.core
+				assert(c.onPlayerAdded(101, "Alya"))
+				h.nearFlorist[101] = true
+				assert(
+					c.craftAndSendBouquet(101, { bouquet = sampleBouquet, recipientUserId = 202 }).ok
+				)
+
+				local start = h.store.StartSessionAsync
+				local remaining = if expected == "Delivered" then 1 else 2
+				h.store.StartSessionAsync = function(self, ...)
+					local p = start(self, ...)
+					local save = p.Save
+					p.Save = function(profile)
+						remaining -= 1
+						if remaining ~= 0 then
+							save(profile)
+						end
+					end
+					return p
+				end
+
+				assert(c.onPlayerAdded(202, "Budi"))
+				if expected == "Opened" then
+					local init = c.getInitialState(202)
+					assert(init.ok == true)
+					local giftId = init.state.inbox[1].giftId
+					h.stepClock(1)
+					assert(c.openGift(202, { giftId = giftId }).ok)
+				end
+				c.onPlayerRemoving(202) -- EndSession menyimpan perubahan terakhir beserta pendingGiftAcks
+
+				assert(c.onPlayerAdded(202, "Budi"))
+				local budiState = c.getInitialState(202)
+				assert(
+					budiState.ok == true and #budiState.state.flowers + #budiState.state.inbox == 1
+				)
+				local alyaState = c.getInitialState(101)
+				assert(alyaState.ok == true)
+				assert(
+					alyaState.state.outbox[1].status == expected,
+					"expected " .. expected .. ", got " .. alyaState.state.outbox[1].status
+				)
+			end
+		)
+	end
+
+	test(
+		"Regresi P1: ACK Delivered yang selesai saat Opened menunggu tetap mengirim Opened",
+		function()
+			local queue: { () -> () } = {}
+			local h = createHarness({
+				spawn = function(fn: () -> ())
+					table.insert(queue, fn)
+				end,
+			})
+			local function drainOne()
+				local fn = table.remove(queue, 1)
+				if fn ~= nil then
+					fn()
+				end
+			end
+
+			assert(h.core.onPlayerAdded(101, "Alya"))
+			h.nearFlorist[101] = true
+			assert(
+				h.core.craftAndSendBouquet(101, { bouquet = sampleBouquet, recipientUserId = 202 }).ok
+			)
+			drainOne() -- dispatch Gift Alya -> antrean Budi
+
+			assert(h.core.onPlayerAdded(202, "Budi"))
+			local budiInit = h.core.getInitialState(202)
+			assert(budiInit.ok == true and #budiInit.state.inbox == 1)
+			assert(#queue == 1, "ACK Delivered sedang antre")
+
+			h.stepClock(1)
+			assert(h.core.openGift(202, { giftId = budiInit.state.inbox[1].giftId }).ok)
+
+			drainOne() -- ACK Delivered selesai -> harus lanjut menjadwalkan ACK Opened
+			assert(#queue == 1, "ACK Opened wajib dijadwalkan")
+			drainOne()
+
+			local alyaState = h.core.getInitialState(101)
+			assert(alyaState.ok == true and alyaState.state.outbox[1].status == "Opened")
+		end
+	)
+
+	test("20 hadiah offline pada login digabung menjadi satu Save dan satu snapshot", function()
+		local h = createHarness()
+		for i = 1, 20 do
+			h.store:MessageAsync(ProfileSchema.profileKey(202), {
+				kind = "Gift",
+				giftId = "batch_" .. tostring(i),
+				senderUserId = 1000 + i,
+				senderName = "Pengirim" .. tostring(i),
+				recipientUserId = 202,
+				bouquet = sampleBouquet,
+				sentAt = 1700000000 + i,
+			})
+		end
+
+		local saveCalls = 0
+		local origStart = h.store.StartSessionAsync
+		h.store.StartSessionAsync = function(self, ...)
+			local p = origStart(self, ...)
+			local origSave = p.Save
+			p.Save = function(profile)
+				saveCalls += 1
+				origSave(profile)
+			end
+			return p
+		end
+
+		assert(h.core.onPlayerAdded(202, "Budi"))
+		local st = h.core.getInitialState(202)
+		assert(st.ok == true and #st.state.inbox == 20)
+		assert(saveCalls == 1, "expected 1 Save, got " .. tostring(saveCalls))
+		assert(#h.snapshots[202] == 1, "expected 1 snapshot, got " .. tostring(#h.snapshots[202]))
+	end)
+
+	test(
+		"Regresi P1: pemain keluar saat StartSessionAsync berjalan membatalkan & melepas sesi",
+		function()
+			local h = createHarness()
+			local origStart = h.store.StartSessionAsync
+			local releasedStale = false
+			local cancelSawTrue = false
+
+			h.store.StartSessionAsync = function(self, key: string, params: any)
+				local handle = origStart(self, key, params)
+				local origEnd = handle.EndSession
+				handle.EndSession = function(p)
+					releasedStale = true
+					origEnd(p)
+				end
+				h.core.onPlayerRemoving(303)
+				if params ~= nil and type(params.Cancel) == "function" then
+					cancelSawTrue = params.Cancel()
+				end
+				return handle
+			end
+
+			assert(h.core.onPlayerAdded(303, "Citra") == false)
+			assert(cancelSawTrue == true, "params.Cancel harus mengembalikan true")
+			assert(releasedStale == true, "Handle basi wajib segera EndSession()")
+			assert(h.core.getInitialState(303).ok == false)
+		end
+	)
+
+	test(
+		"Regresi P1: kiriman sesi lama pasca-yield tidak mengubah saldo atau mendorong snapshot ke sesi baru",
+		function()
+			local h: any
+			local triggerRelog = true
+			h = createHarness({
+				validateRecipientUserId = function(_recipientId: number): boolean
+					if triggerRelog then
+						triggerRelog = false
+						h.core.onPlayerRemoving(101)
+						assert(h.core.onPlayerAdded(101, "Alya"))
+					end
+					return true
+				end,
+			})
+
+			assert(h.core.onPlayerAdded(101, "Alya"))
+			h.nearFlorist[101] = true
+			local res = h.core.craftAndSendBouquet(101, {
+				bouquet = sampleBouquet,
+				recipientUserId = 202,
+			})
+			assert(res.ok == false, "Kiriman sesi lama wajib ditolak")
+
+			local fresh = h.core.getInitialState(101)
+			assert(fresh.ok == true)
+			assert(fresh.state.coins == 100, "Saldo sesi baru harus tetap 100")
+			assert(#fresh.state.outbox == 0, "Outbox sesi baru harus tetap kosong")
+			assert(
+				h.snapshots[101] == nil or #h.snapshots[101] == 0,
+				"Snapshot basi dilarang terkirim"
+			)
+
+			-- Hook izin / blokir penerima
+			local blocked = createHarness({
+				canSendToRecipient = function()
+					return false, "Penerima membatasi kiriman."
+				end,
+			})
+			assert(blocked.core.onPlayerAdded(101, "Alya"))
+			blocked.nearFlorist[101] = true
+			assert(blocked.core.craftAndSendBouquet(101, {
+				bouquet = sampleBouquet,
+				recipientUserId = 202,
+			}).ok == false)
+		end
+	)
+
+	test(
+		"Regresi P1: WorldAdapter menyalin seluruh slot lintas furnitur dan memakai ulang plot",
+		function()
+			local vecMt = {}
+			vecMt.__index = vecMt
+			local function vec3(x: number, y: number, z: number): any
+				return setmetatable({
+					X = x,
+					Y = y,
+					Z = z,
+					Magnitude = math.sqrt(x * x + y * y + z * z),
+				}, vecMt)
+			end
+			function vecMt.__add(a: any, b: any)
+				return vec3(a.X + b.X, a.Y + b.Y, a.Z + b.Z)
+			end
+			function vecMt.__sub(a: any, b: any)
+				return vec3(a.X - b.X, a.Y - b.Y, a.Z - b.Z)
+			end
+
+			local cfMt = {}
+			cfMt.__index = cfMt
+			local function cf(pos: any): any
+				return setmetatable({ Position = pos }, cfMt)
+			end
+			function cfMt.__add(a: any, b: any)
+				return cf(a.Position + b)
+			end
+			function cfMt.__mul(a: any, b: any)
+				return cf(a.Position + b.Position)
+			end
+
+			local taggedByTag: { [string]: { any } } = {}
+			local function addTag(inst: any, tag: string)
+				inst._tags[tag] = true
+				if taggedByTag[tag] == nil then
+					taggedByTag[tag] = {}
+				end
+				table.insert(taggedByTag[tag], inst)
+			end
+
+			local function makeNode(className: string, name: string, pos: any?): any
+				local p = pos or vec3(0, 0, 0)
+				local node: any = {
+					ClassName = className,
+					Name = name,
+					Parent = nil,
+					Position = p,
+					CFrame = cf(p),
+					Size = vec3(2, 2, 2),
+					PrimaryPart = nil,
+					_children = {},
+					_attrs = {},
+					_tags = {},
+				}
+				local function setParent(child: any, newParent: any)
+					if child.Parent ~= nil and child.Parent._children ~= nil then
+						for i, c in ipairs(child.Parent._children) do
+							if c == child then
+								table.remove(child.Parent._children, i)
+								break
+							end
+						end
+					end
+					rawset(child, "Parent", newParent)
+					if newParent ~= nil and newParent._children ~= nil then
+						table.insert(newParent._children, child)
+					end
+				end
+				function node:IsA(cls: string): boolean
+					if cls == "BasePart" then
+						return self.ClassName == "Part" or self.ClassName == "BasePart"
+					end
+					return self.ClassName == cls
+				end
+				function node:IsDescendantOf(ancestor: any): boolean
+					local cur = self.Parent
+					while cur ~= nil do
+						if cur == ancestor then
+							return true
+						end
+						cur = cur.Parent
+					end
+					return false
+				end
+				function node:GetChildren()
+					return table.clone(self._children)
+				end
+				function node:GetDescendants()
+					local out = {}
+					local function walk(parent: any)
+						for _, child in ipairs(parent._children) do
+							table.insert(out, child)
+							walk(child)
+						end
+					end
+					walk(self)
+					return out
+				end
+				function node:FindFirstChild(childName: string)
+					for _, child in ipairs(self._children) do
+						if child.Name == childName then
+							return child
+						end
+					end
+					return nil
+				end
+				function node:GetAttribute(k: string)
+					return self._attrs[k]
+				end
+				function node:SetAttribute(k: string, v: any)
+					self._attrs[k] = v
+				end
+				function node:GetPivot()
+					return self.CFrame
+				end
+				function node:PivotTo(newCf: any)
+					local delta = newCf.Position - self.CFrame.Position
+					self.CFrame = newCf
+					self.Position = newCf.Position
+					for _, desc in ipairs(self:GetDescendants()) do
+						desc.CFrame = cf(desc.CFrame.Position + delta)
+						desc.Position = desc.CFrame.Position
+					end
+				end
+				function node:Clone()
+					local copy = makeNode(self.ClassName, self.Name, self.Position)
+					copy.Size = self.Size
+					for k, v in pairs(self._attrs) do
+						copy._attrs[k] = v
+					end
+					for tag in pairs(self._tags) do
+						addTag(copy, tag)
+					end
+					for _, child in ipairs(self._children) do
+						local childCopy = child:Clone()
+						setParent(childCopy, copy)
+					end
+					return copy
+				end
+				function node:Destroy()
+					setParent(self, nil)
+				end
+				return setmetatable(node, {
+					__newindex = function(tbl, key, val)
+						if key == "Parent" then
+							setParent(tbl, val)
+						else
+							rawset(tbl, key, val)
+						end
+					end,
+				})
+			end
+
+			local fakeWorkspace = makeNode("Workspace", "Workspace", vec3(0, 0, 0))
+			local fakeServerStorage = makeNode("ServerStorage", "ServerStorage", vec3(0, 0, 0))
+			local playersById: { [number]: any } = {}
+
+			-- Susunan House > Meja > slot jendela dan House > Rak > slot rak
+			local house = makeNode("Model", "House", vec3(0, 0, 0))
+			house.Parent = fakeWorkspace
+			local meja = makeNode("Model", "Meja", vec3(0, 0, 0))
+			meja.Parent = house
+			local rak = makeNode("Model", "Rak", vec3(6, 0, 0))
+			rak.Parent = house
+
+			local slotJendela = makeNode("Part", "SlotJendela", vec3(0, 2, 0))
+			slotJendela:SetAttribute("SlotId", "jendela")
+			slotJendela:SetAttribute("LightLevel", 2)
+			addTag(slotJendela, Tags.Names.FlowerSlot)
+			slotJendela.Parent = meja
+
+			local slotRak = makeNode("Part", "SlotRak", vec3(6, 2, 0))
+			slotRak:SetAttribute("SlotId", "rak")
+			slotRak:SetAttribute("LightLevel", 1)
+			addTag(slotRak, Tags.Names.FlowerSlot)
+			slotRak.Parent = rak
+
+			local function child(_, name: string)
+				return name
+			end
+			local services: { [string]: any } = {
+				CollectionService = {
+					GetTagged = function(_, tag: string)
+						return table.clone(taggedByTag[tag] or {})
+					end,
+					HasTag = function(_, inst: any, tag: string)
+						return inst._tags ~= nil and inst._tags[tag] == true
+					end,
+				},
+				Players = {
+					GetPlayerByUserId = function(_, uid: number)
+						return playersById[uid]
+					end,
+				},
+				ReplicatedStorage = {
+					WaitForChild = function(_, name: string)
+						assert(name == "Shared")
+						return { WaitForChild = child }
+					end,
+				},
+				ServerStorage = fakeServerStorage,
+			}
+			local WorldAdapter = luau.load(fs.readFile("src/server/WorldAdapter.luau"), {
+				environment = {
+					game = {
+						GetService = function(_, s: string)
+							return services[s]
+						end,
+					},
+					workspace = fakeWorkspace,
+					require = function(name: string)
+						return sharedModules[name]
+					end,
+					Vector3 = { new = vec3 },
+					CFrame = {
+						new = function(x: number, y: number, z: number)
+							return cf(vec3(x, y, z))
+						end,
+						Angles = function()
+							return cf(vec3(0, 0, 0))
+						end,
+					},
+					Color3 = {
+						fromRGB = function(r: number, g: number, b: number)
+							return { r = r, g = g, b = b }
+						end,
+					},
+					Enum = {
+						Material = { SmoothPlastic = "SmoothPlastic" },
+						SurfaceType = { Smooth = "Smooth" },
+						PartType = { Ball = "Ball" },
+					},
+					Instance = {
+						new = function(cls: string)
+							return makeNode(cls, cls, vec3(0, 0, 0))
+						end,
+					},
+					ipairs = ipairs,
+					pairs = pairs,
+					type = type,
+					tostring = tostring,
+					table = table,
+					math = math,
+				},
+			})()
+
+			local adapter = WorldAdapter.new()
+			local function makePlayer(uid: number, pos: any)
+				local char = makeNode("Model", "Char_" .. tostring(uid), pos)
+				local hrp = makeNode("Part", "HumanoidRootPart", pos)
+				hrp.Parent = char
+				playersById[uid] = { UserId = uid, Character = char }
+			end
+			makePlayer(101, vec3(0, 2, 0))
+			makePlayer(202, vec3(48, 2, 0))
+
+			adapter.onPlayerJoined(101, {})
+			adapter.onPlayerJoined(202, {})
+
+			assert(adapter.getFlowerSlot(101, "jendela").isOwner == true)
+			assert(adapter.getFlowerSlot(101, "rak").isOwner == true)
+			assert(adapter.getFlowerSlot(202, "jendela").isOwner == true)
+			assert(adapter.getFlowerSlot(202, "rak").isOwner == true)
+			assert(adapter.getFlowerSlot(202, "jendela").inRange == true, "Plot 1 berada di X=48")
+
+			for _ = 1, 10 do
+				adapter.onPlayerLeaving(202)
+				adapter.onPlayerJoined(202, {})
+			end
+			assert(
+				adapter.getFlowerSlot(202, "jendela").inRange == true,
+				"Plot 1 dipakai ulang pada X=48 setelah 10 siklus keluar/masuk"
+			)
+		end
+	)
+
+	test(
+		"Regresi P2: Carry -> Respawn (onCharacterAdded) -> Slot menjaga model dan status sinkron",
+		function()
+			local h = createHarness()
+			assert(h.core.onPlayerAdded(101, "Alya"))
+			h.nearFlorist[101] = true
+			h.slotMap["jendela"] = { owner = 101, lightLevel = 2, inRange = true }
+
+			assert(h.core.craftSelfBouquet(101, { bouquet = sampleBouquet }).ok)
+			local st = h.core.getInitialState(101)
+			assert(st.ok == true)
+			local flowerId = st.state.flowers[1].id
+
+			h.stepClock(1)
+			assert(h.core.moveFlower(101, { flowerId = flowerId, target = "Carry" }).ok)
+			local beforeRespawn = #h.movedEvents
+
+			h.core.onCharacterAdded(101)
+			assert(#h.movedEvents == beforeRespawn + 1, "Respawn wajib memasang ulang model buket")
+			assert(h.movedEvents[#h.movedEvents].target == "Carry")
+			assert(h.movedEvents[#h.movedEvents].flowerId == flowerId)
+
+			h.stepClock(1)
+			assert(
+				h.core.moveFlower(101, { flowerId = flowerId, target = "Slot", slotId = "jendela" }).ok
+			)
+			local afterSlot = h.core.getInitialState(101)
+			assert(afterSlot.ok == true and afterSlot.state.carriedFlowerId == nil)
+			assert(afterSlot.state.flowers[1].slotId == "jendela")
 		end
 	)
 end

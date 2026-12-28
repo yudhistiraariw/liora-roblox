@@ -36,6 +36,7 @@ function ProfileSchema.createDefault(): ProfileData
 		inbox = {},
 		outbox = {},
 		processedGiftIds = {},
+		pendingGiftAcks = {},
 		giftRateLog = {
 			dayKey = "",
 			totalSent = 0,
@@ -103,6 +104,9 @@ function ProfileSchema.reconcile(raw: any): ProfileData
 	end
 	if type(data.processedGiftIds) ~= "table" then
 		data.processedGiftIds = {}
+	end
+	if type(data.pendingGiftAcks) ~= "table" then
+		data.pendingGiftAcks = {}
 	end
 
 	if type(data.giftRateLog) ~= "table" then

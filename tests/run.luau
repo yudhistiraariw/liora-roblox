@@ -51,6 +51,7 @@ local function makeEmptyProfile(): ProfileData
 		inbox = {},
 		outbox = {},
 		processedGiftIds = {},
+		pendingGiftAcks = {},
 		giftRateLog = { dayKey = "", totalSent = 0, byRecipient = {} },
 		memoryAlbum = {},
 		decor = { v = 1, slots = {} },

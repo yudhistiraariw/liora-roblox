@@ -102,6 +102,7 @@ local core = ServerCore.new({
 		return prefix .. "_" .. HttpService:GenerateGUID(false)
 	end,
 	allowStudioTestIds = RunService:IsStudio(),
+	readCooldownSeconds = 0.1,
 	validateRecipientUserId = function(recipientUserId: number): boolean
 		if RunService:IsStudio() and recipientUserId < 0 then
 			return true
@@ -154,6 +155,7 @@ end
 local function handlePlayerAdded(player: Player)
 	player.CharacterAdded:Connect(function(character: Model)
 		WorldAdapter.sanitizeCharacter(character)
+		core.onCharacterAdded(player.UserId)
 	end)
 	if player.Character ~= nil then
 		WorldAdapter.sanitizeCharacter(player.Character)
@@ -161,8 +163,14 @@ local function handlePlayerAdded(player: Player)
 
 	local displayName = if player.DisplayName ~= "" then player.DisplayName else player.Name
 	local started = core.onPlayerAdded(player.UserId, displayName)
-	if not started and player.Parent == Players then
-		player:Kick("Profil Liora gagal dimuat. Silakan coba masuk kembali.")
+	if not started then
+		if player.Parent == Players then
+			player:Kick("Profil Liora gagal dimuat. Silakan coba masuk kembali.")
+		end
+		return
+	end
+	if player.Character ~= nil then
+		core.onCharacterAdded(player.UserId)
 	end
 end
 

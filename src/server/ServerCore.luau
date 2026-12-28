@@ -22,6 +22,7 @@ type GiftStatus = Types.GiftStatus
 type GiftStatusUpdate = Types.GiftStatusUpdate
 type InitialStateResult = Types.InitialStateResult
 type OutboxEntry = Types.OutboxEntry
+type PendingGiftAck = Types.PendingGiftAck
 type ProfileData = Types.ProfileData
 
 export type Connection = {
@@ -83,32 +84,41 @@ export type ServerDeps = {
 	clock: () -> number,
 	generateId: (prefix: string) -> string,
 	validateRecipientUserId: ((userId: number) -> boolean)?,
+	canSendToRecipient: ((senderUserId: number, recipientUserId: number) -> (boolean, string?))?,
 	allowStudioTestIds: boolean?,
 	spawn: ((() -> ()) -> ())?,
 	actionCooldownSeconds: number?,
-}
-
-type PendingAck = {
-	giftId: string,
-	senderUserId: number,
-	status: "Delivered" | "Opened",
+	readCooldownSeconds: number?,
 }
 
 type PlayerSession = {
 	userId: number,
+	token: number,
 	displayName: string,
 	profile: ProfileHandle,
 	revision: number,
 	carriedFlowerId: string?,
 	lastActionAt: number,
+	lastReadAt: number,
+	lastSavedData: ProfileData,
+	isBootstrapping: boolean,
+	bootstrapNeedsSnapshot: boolean,
+	bootstrapNeedsSave: boolean,
+	bootstrapGiftNotifs: { GiftNotification },
+	bootstrapStatusNotifs: { GiftStatusUpdate },
 	senderNamesByGiftId: { [string]: string },
 	dispatchingGifts: { [string]: boolean },
-	pendingAcks: { [string]: PendingAck },
 	dispatchingAcks: { [string]: boolean },
 	connections: { Connection },
 }
 
 local DEFAULT_ACTION_COOLDOWN = 0.2
+local DEFAULT_READ_COOLDOWN = 0
+
+local ACK_RANK: { [string]: number } = {
+	Delivered = 1,
+	Opened = 2,
+}
 
 local function isValidUserId(value: any, allowStudioTestIds: boolean): boolean
 	if type(value) ~= "number" or value % 1 ~= 0 or math.abs(value) == math.huge or value == 0 then
@@ -122,10 +132,6 @@ end
 
 local function isNonEmptyString(value: any): boolean
 	return type(value) == "string" and string.match(value, "%S") ~= nil
-end
-
-local function ackKey(giftId: string, status: "Delivered" | "Opened"): string
-	return giftId .. ":" .. status
 end
 
 local function hasPersistedOutbox(saved: ProfileData, giftId: string): boolean
@@ -185,14 +191,60 @@ local function hasPersistedGift(
 	return false
 end
 
+local function upsertPendingAck(
+	list: { PendingGiftAck },
+	giftId: string,
+	senderUserId: number,
+	status: "Delivered" | "Opened"
+)
+	for _, item in ipairs(list) do
+		if item.giftId == giftId then
+			if (ACK_RANK[status] or 0) > (ACK_RANK[item.status] or 0) then
+				item.status = status
+			end
+			return
+		end
+	end
+	table.insert(list, {
+		giftId = giftId,
+		senderUserId = senderUserId,
+		status = status,
+	})
+end
+
+local function removePendingAckIfMatches(
+	list: { PendingGiftAck },
+	giftId: string,
+	sentStatus: "Delivered" | "Opened"
+): boolean
+	for index, item in ipairs(list) do
+		if item.giftId == giftId then
+			if item.status == sentStatus then
+				table.remove(list, index)
+				return true
+			end
+			return false
+		end
+	end
+	return false
+end
+
 local ServerCore = {}
 
 function ServerCore.new(deps: ServerDeps)
 	local sessions: { [number]: PlayerSession } = {}
-	local cooldown = deps.actionCooldownSeconds or DEFAULT_ACTION_COOLDOWN
+	local pendingLogins: { [number]: number } = {}
+	local nextLoginToken = 0
+
+	local actionCooldown = deps.actionCooldownSeconds or DEFAULT_ACTION_COOLDOWN
+	local readCooldown = deps.readCooldownSeconds or DEFAULT_READ_COOLDOWN
 	local allowStudioTestIds = deps.allowStudioTestIds == true
 	local spawnTask = deps.spawn or function(fn: () -> ())
 		task.spawn(fn)
+	end
+
+	local function isSessionCurrent(session: PlayerSession): boolean
+		return sessions[session.userId] == session and session.profile:IsActive()
 	end
 
 	local function buildSnapshot(session: PlayerSession): ClientSnapshot
@@ -204,6 +256,9 @@ function ServerCore.new(deps: ServerDeps)
 	end
 
 	local function pushSnapshot(session: PlayerSession)
+		if not isSessionCurrent(session) then
+			return
+		end
 		session.revision += 1
 		deps.notify.pushSnapshot(session.userId, buildSnapshot(session))
 	end
@@ -216,12 +271,21 @@ function ServerCore.new(deps: ServerDeps)
 		return session, nil
 	end
 
-	local function checkRateLimit(session: PlayerSession): (boolean, string?)
+	local function checkActionRateLimit(session: PlayerSession): (boolean, string?)
 		local nowClock = deps.clock()
-		if cooldown > 0 and (nowClock - session.lastActionAt) < cooldown then
+		if actionCooldown > 0 and (nowClock - session.lastActionAt) < actionCooldown then
 			return false, "Terlalu cepat. Tunggu sebentar lalu coba lagi."
 		end
 		session.lastActionAt = nowClock
+		return true, nil
+	end
+
+	local function checkReadRateLimit(session: PlayerSession): (boolean, string?)
+		local nowClock = deps.clock()
+		if readCooldown > 0 and (nowClock - session.lastReadAt) < readCooldown then
+			return false, "Terlalu sering membaca data awal. Tunggu sebentar."
+		end
+		session.lastReadAt = nowClock
 		return true, nil
 	end
 
@@ -249,11 +313,11 @@ function ServerCore.new(deps: ServerDeps)
 	-- Hanya mencoba ulang status Pending yang sudah terkonfirmasi tersimpan di DataStore.
 	-- Status Queued tidak pernah dikirim ulang otomatis.
 	local function flushPendingOutbox(session: PlayerSession, savedData: ProfileData)
-		if not session.profile:IsActive() then
+		if not isSessionCurrent(session) then
 			return
 		end
 
-		for _, entry in ipairs(session.profile.Data.outbox) do
+		for _, entry in ipairs(table.clone(session.profile.Data.outbox)) do
 			if
 				GiftState.shouldRetryOutbox(entry)
 				and hasPersistedOutbox(savedData, entry.giftId)
@@ -282,10 +346,7 @@ function ServerCore.new(deps: ServerDeps)
 						deps.store:MessageAsync(ProfileSchema.profileKey(recipientUserId), payload)
 					session.dispatchingGifts[giftId] = nil
 
-					if not ok then
-						return
-					end
-					if sessions[session.userId] ~= session or not session.profile:IsActive() then
+					if not ok or not isSessionCurrent(session) then
 						return
 					end
 
@@ -304,33 +365,48 @@ function ServerCore.new(deps: ServerDeps)
 		end
 	end
 
-	-- Kirim konfirmasi Delivered / Opened balik ke pengirim hanya setelah tersimpan di lastSavedData.
+	-- Kirim konfirmasi Delivered / Opened dari antrean persisten profil hanya setelah status
+	-- terbukti tersimpan di savedData. Hanya dihapus bila pengiriman berhasil dan status belum naik.
 	local function flushPendingAcks(session: PlayerSession, savedData: ProfileData)
-		if not session.profile:IsActive() then
+		if not isSessionCurrent(session) then
 			return
 		end
 
-		for key, ack in pairs(session.pendingAcks) do
+		for _, ack in ipairs(table.clone(session.profile.Data.pendingGiftAcks)) do
+			local giftId = ack.giftId
+			local sentStatus = ack.status
+			local senderUserId = ack.senderUserId
+
 			if
-				not session.dispatchingAcks[key]
-				and hasPersistedGift(savedData, ack.giftId, ack.status)
+				not session.dispatchingAcks[giftId]
+				and hasPersistedGift(savedData, giftId, sentStatus)
 			then
-				session.dispatchingAcks[key] = true
+				session.dispatchingAcks[giftId] = true
 				local ackPayload = {
 					kind = "GiftAck",
-					giftId = ack.giftId,
+					giftId = giftId,
 					recipientUserId = session.userId,
-					status = ack.status,
+					status = sentStatus,
 				}
 
 				spawnTask(function()
-					local ok = deps.store:MessageAsync(
-						ProfileSchema.profileKey(ack.senderUserId),
-						ackPayload
+					local ok =
+						deps.store:MessageAsync(ProfileSchema.profileKey(senderUserId), ackPayload)
+					session.dispatchingAcks[giftId] = nil
+
+					if not ok or not isSessionCurrent(session) then
+						return
+					end
+
+					local removed = removePendingAckIfMatches(
+						session.profile.Data.pendingGiftAcks,
+						giftId,
+						sentStatus
 					)
-					session.dispatchingAcks[key] = nil
-					if ok then
-						session.pendingAcks[key] = nil
+					if not removed then
+						-- Status naik (mis. Delivered -> Opened) saat pengiriman berjalan;
+						-- segera lanjutkan jika status terbaru sudah tersimpan.
+						flushPendingAcks(session, session.lastSavedData)
 					end
 				end)
 			end
@@ -338,7 +414,7 @@ function ServerCore.new(deps: ServerDeps)
 	end
 
 	local function handleIncomingMessage(session: PlayerSession, message: any, processed: () -> ())
-		if sessions[session.userId] ~= session or not session.profile:IsActive() then
+		if not isSessionCurrent(session) then
 			return
 		end
 		if type(message) ~= "table" then
@@ -376,21 +452,27 @@ function ServerCore.new(deps: ServerDeps)
 			local received = GiftState.receiveGift(session.profile.Data, incoming, deps.now())
 			processed()
 
-			-- Selalu jadwalkan konfirmasi Delivered (termasuk saat duplikat akibat ack hilang)
-			-- agar pengirim tidak tertahan di status Queued.
-			local key = ackKey(incoming.giftId, "Delivered")
-			session.pendingAcks[key] = {
-				giftId = incoming.giftId,
-				senderUserId = incoming.senderUserId,
-				status = "Delivered",
-			}
+			-- Simpan konfirmasi di profil penerima supaya tetap pulih meski pemain keluar saat save.
+			upsertPendingAck(
+				session.profile.Data.pendingGiftAcks,
+				incoming.giftId,
+				incoming.senderUserId,
+				"Delivered"
+			)
 
-			if received then
-				pushSnapshot(session)
-				deps.notify.notifyGiftReceived(session.userId, { giftId = incoming.giftId })
+			if session.isBootstrapping then
+				session.bootstrapNeedsSave = true
+				if received then
+					session.bootstrapNeedsSnapshot = true
+					table.insert(session.bootstrapGiftNotifs, { giftId = incoming.giftId })
+				end
+			else
+				if received then
+					pushSnapshot(session)
+					deps.notify.notifyGiftReceived(session.userId, { giftId = incoming.giftId })
+				end
+				session.profile:Save()
 			end
-
-			session.profile:Save()
 		elseif message.kind == "GiftAck" then
 			if
 				not isNonEmptyString(message.giftId)
@@ -408,11 +490,19 @@ function ServerCore.new(deps: ServerDeps)
 				local updated = GiftState.transitionOutbox(entry, nextStatus, deps.now())
 				session.profile.Data.outbox[idx] = updated
 				if updated.status ~= previousStatus then
-					pushSnapshot(session)
-					deps.notify.notifyGiftStatusUpdated(session.userId, {
-						giftId = updated.giftId,
-						status = updated.status,
-					})
+					if session.isBootstrapping then
+						session.bootstrapNeedsSnapshot = true
+						table.insert(session.bootstrapStatusNotifs, {
+							giftId = updated.giftId,
+							status = updated.status,
+						})
+					else
+						pushSnapshot(session)
+						deps.notify.notifyGiftStatusUpdated(session.userId, {
+							giftId = updated.giftId,
+							status = updated.status,
+						})
+					end
 				end
 			end
 
@@ -429,11 +519,34 @@ function ServerCore.new(deps: ServerDeps)
 			return true
 		end
 
+		nextLoginToken += 1
+		local token = nextLoginToken
+		pendingLogins[userId] = token
+
 		local key = ProfileSchema.profileKey(userId)
-		local profile = deps.store:StartSessionAsync(key)
+		local profile = deps.store:StartSessionAsync(key, {
+			Cancel = function()
+				return pendingLogins[userId] ~= token
+			end,
+		})
+
 		if profile == nil then
+			if pendingLogins[userId] == token then
+				pendingLogins[userId] = nil
+			end
 			return false
 		end
+
+		-- Jika pemain sudah keluar atau percobaan masuk yang lebih baru dimulai selama StartSessionAsync,
+		-- lepaskan handle lama tanpa memasang sesi maupun rumah.
+		if pendingLogins[userId] ~= token or sessions[userId] ~= nil then
+			if profile:IsActive() then
+				profile:EndSession()
+			end
+			return false
+		end
+
+		pendingLogins[userId] = nil
 
 		if profile.AddUserId ~= nil then
 			profile:AddUserId(userId)
@@ -445,23 +558,31 @@ function ServerCore.new(deps: ServerDeps)
 
 		local session: PlayerSession = {
 			userId = userId,
+			token = token,
 			displayName = displayName,
 			profile = profile,
 			revision = 0,
 			carriedFlowerId = nil,
-			lastActionAt = -cooldown,
+			lastActionAt = -actionCooldown,
+			lastReadAt = -readCooldown,
+			lastSavedData = profile.Data,
+			isBootstrapping = true,
+			bootstrapNeedsSnapshot = false,
+			bootstrapNeedsSave = false,
+			bootstrapGiftNotifs = {},
+			bootstrapStatusNotifs = {},
 			senderNamesByGiftId = {},
 			dispatchingGifts = {},
-			pendingAcks = {},
 			dispatchingAcks = {},
 			connections = {},
 		}
 		sessions[userId] = session
 
 		local afterSaveConn = profile.OnAfterSave:Connect(function(savedData: ProfileData)
-			if sessions[userId] ~= session then
+			if not isSessionCurrent(session) then
 				return
 			end
+			session.lastSavedData = savedData
 			flushPendingOutbox(session, savedData)
 			flushPendingAcks(session, savedData)
 		end)
@@ -482,17 +603,50 @@ function ServerCore.new(deps: ServerDeps)
 			deps.world.onPlayerJoined(userId, profile.Data.flowers)
 		end
 
+		-- Gabungkan burst hadiah offline pada giliran login yang sama menjadi satu snapshot & satu Save().
 		profile:MessageHandler(function(message: any, processed: () -> ())
 			handleIncomingMessage(session, message, processed)
 		end)
+		session.isBootstrapping = false
 
-		-- Coba ulang otomatis hanya untuk outbox Pending yang sudah tersimpan dari sesi sebelumnya.
-		flushPendingOutbox(session, profile.Data)
+		-- Pulihkan outbox Pending dan antrean konfirmasi persisten dari sesi sebelumnya.
+		flushPendingOutbox(session, session.lastSavedData)
+		flushPendingAcks(session, session.lastSavedData)
+
+		if session.bootstrapNeedsSnapshot then
+			session.bootstrapNeedsSnapshot = false
+			pushSnapshot(session)
+		end
+		if #session.bootstrapGiftNotifs > 0 then
+			local list = session.bootstrapGiftNotifs
+			session.bootstrapGiftNotifs = {}
+			for _, notif in ipairs(list) do
+				if isSessionCurrent(session) then
+					deps.notify.notifyGiftReceived(userId, notif)
+				end
+			end
+		end
+		if #session.bootstrapStatusNotifs > 0 then
+			local list = session.bootstrapStatusNotifs
+			session.bootstrapStatusNotifs = {}
+			for _, notif in ipairs(list) do
+				if isSessionCurrent(session) then
+					deps.notify.notifyGiftStatusUpdated(userId, notif)
+				end
+			end
+		end
+		if session.bootstrapNeedsSave and isSessionCurrent(session) then
+			session.bootstrapNeedsSave = false
+			session.profile:Save()
+		end
 
 		return true
 	end
 
 	function core.onPlayerRemoving(userId: number)
+		-- Selalu batalkan percobaan StartSessionAsync yang mungkin masih menunggu.
+		pendingLogins[userId] = nil
+
 		local session = sessions[userId]
 		if session == nil then
 			return
@@ -507,10 +661,31 @@ function ServerCore.new(deps: ServerDeps)
 		end
 	end
 
+	-- Dipanggil saat karakter muncul / respawn agar model buket yang dibawa dipasang ulang.
+	function core.onCharacterAdded(userId: number)
+		local session = sessions[userId]
+		if session == nil or not session.profile:IsActive() then
+			return
+		end
+		if session.carriedFlowerId == nil then
+			return
+		end
+		local _, flower = findFlower(session.profile.Data.flowers, session.carriedFlowerId)
+		if flower ~= nil and not flower.dried then
+			deps.world.onFlowerMoved(userId, flower, "Carry", nil)
+		else
+			session.carriedFlowerId = nil
+		end
+	end
+
 	function core.getInitialState(userId: number): InitialStateResult
 		local session, err = getActiveSession(userId)
 		if session == nil then
 			return { ok = false, message = err or "Sesi tidak tersedia." }
+		end
+		local readOk, readErr = checkReadRateLimit(session)
+		if not readOk then
+			return { ok = false, message = readErr or "Terlalu cepat." }
 		end
 		return { ok = true, state = buildSnapshot(session) }
 	end
@@ -520,7 +695,7 @@ function ServerCore.new(deps: ServerDeps)
 		if session == nil then
 			return { ok = false, message = err or "Sesi tidak tersedia." }
 		end
-		local rateOk, rateErr = checkRateLimit(session)
+		local rateOk, rateErr = checkActionRateLimit(session)
 		if not rateOk then
 			return { ok = false, message = rateErr or "Terlalu cepat." }
 		end
@@ -555,7 +730,7 @@ function ServerCore.new(deps: ServerDeps)
 		if session == nil then
 			return { ok = false, message = err or "Sesi tidak tersedia." }
 		end
-		local rateOk, rateErr = checkRateLimit(session)
+		local rateOk, rateErr = checkActionRateLimit(session)
 		if not rateOk then
 			return { ok = false, message = rateErr or "Terlalu cepat." }
 		end
@@ -577,16 +752,45 @@ function ServerCore.new(deps: ServerDeps)
 				message = "Gunakan rangkai untuk diri sendiri jika ingin menyimpan buket ini.",
 			}
 		end
+
+		local spec, price, quoteErr = FlowerCatalog.quoteBouquet(req.bouquet)
+		if spec == nil then
+			return { ok = false, message = quoteErr or "Rangkaian bunga tidak valid." }
+		end
+
+		local preCheckTime = deps.now()
+		local preCanSend, preLimitErr =
+			GiftState.canSendGift(session.profile.Data.giftRateLog, recipientUserId, preCheckTime)
+		if not preCanSend then
+			return { ok = false, message = preLimitErr or "Batas kirim hadiah tercapai." }
+		end
+		if session.profile.Data.coins < price then
+			return { ok = false, message = "Koin belum cukup untuk mengirim rangkaian ini." }
+		end
+
+		-- Validasi penerima dan izin dapat melakukan operasi async (yielding).
 		if
 			deps.validateRecipientUserId ~= nil
 			and not deps.validateRecipientUserId(recipientUserId)
 		then
 			return { ok = false, message = "Penerima tidak ditemukan." }
 		end
+		if deps.canSendToRecipient ~= nil then
+			local allowed, denyMessage = deps.canSendToRecipient(userId, recipientUserId)
+			if not allowed then
+				return {
+					ok = false,
+					message = denyMessage or "Penerima sedang tidak menerima hadiah ini.",
+				}
+			end
+		end
 
-		local spec, price, quoteErr = FlowerCatalog.quoteBouquet(req.bouquet)
-		if spec == nil then
-			return { ok = false, message = quoteErr or "Rangkaian bunga tidak valid." }
+		-- Periksa ulang identitas sesi, jarak, kuota, dan saldo SETELAH operasi yang dapat menunggu.
+		if not isSessionCurrent(session) then
+			return { ok = false, message = "Sesi telah berakhir." }
+		end
+		if not deps.world.isNearFlorist(userId) then
+			return { ok = false, message = "Dekati meja Toko Bunga terlebih dahulu." }
 		end
 
 		local nowSeconds = deps.now()
@@ -595,7 +799,6 @@ function ServerCore.new(deps: ServerDeps)
 		if not canSend then
 			return { ok = false, message = limitErr or "Batas kirim hadiah tercapai." }
 		end
-
 		if session.profile.Data.coins < price then
 			return { ok = false, message = "Koin belum cukup untuk mengirim rangkaian ini." }
 		end
@@ -623,7 +826,7 @@ function ServerCore.new(deps: ServerDeps)
 		if session == nil then
 			return { ok = false, message = err or "Sesi tidak tersedia." }
 		end
-		local rateOk, rateErr = checkRateLimit(session)
+		local rateOk, rateErr = checkActionRateLimit(session)
 		if not rateOk then
 			return { ok = false, message = rateErr or "Terlalu cepat." }
 		end
@@ -642,12 +845,12 @@ function ServerCore.new(deps: ServerDeps)
 		end
 
 		if flower.senderUserId ~= nil and flower.giftId ~= nil then
-			local key = ackKey(flower.giftId, "Opened")
-			session.pendingAcks[key] = {
-				giftId = flower.giftId,
-				senderUserId = flower.senderUserId,
-				status = "Opened",
-			}
+			upsertPendingAck(
+				session.profile.Data.pendingGiftAcks,
+				flower.giftId,
+				flower.senderUserId,
+				"Opened"
+			)
 		end
 
 		pushSnapshot(session)
@@ -660,7 +863,7 @@ function ServerCore.new(deps: ServerDeps)
 		if session == nil then
 			return { ok = false, message = err or "Sesi tidak tersedia." }
 		end
-		local rateOk, rateErr = checkRateLimit(session)
+		local rateOk, rateErr = checkActionRateLimit(session)
 		if not rateOk then
 			return { ok = false, message = rateErr or "Terlalu cepat." }
 		end
@@ -747,7 +950,7 @@ function ServerCore.new(deps: ServerDeps)
 		if session == nil then
 			return { ok = false, message = err or "Sesi tidak tersedia." }
 		end
-		local rateOk, rateErr = checkRateLimit(session)
+		local rateOk, rateErr = checkActionRateLimit(session)
 		if not rateOk then
 			return { ok = false, message = rateErr or "Terlalu cepat." }
 		end
@@ -778,7 +981,7 @@ function ServerCore.new(deps: ServerDeps)
 		if session == nil then
 			return { ok = false, message = err or "Sesi tidak tersedia." }
 		end
-		local rateOk, rateErr = checkRateLimit(session)
+		local rateOk, rateErr = checkActionRateLimit(session)
 		if not rateOk then
 			return { ok = false, message = rateErr or "Terlalu cepat." }
 		end

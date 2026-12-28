@@ -2,8 +2,10 @@
 
 -- Adaptor dunia Roblox untuk M0:
 -- 1. Cek jarak ke Toko Bunga (LioraShop dengan ShopId = "florist").
--- 2. Kepemilikan slot bunga rumah (LioraFlowerSlot) dan dukungan 2 pemain di map M0.
--- 3. Replikasi model 3D sederhana saat bunga dibawa (Carry) atau dipajang di slot (Slot).
+-- 2. Kepemilikan slot bunga rumah (LioraFlowerSlot), kloning penuh seluruh slot untuk pemain ke-2+,
+--    dan pemakaian ulang indeks plot yang sudah dilepas.
+-- 3. Replikasi model 3D sederhana saat bunga dibawa (Carry) atau dipajang di slot (Slot),
+--    termasuk pemasangan ulang yang aman setelah respawn.
 -- 4. Sanitasi VFX aksesori R6 (ParticleEmitter, Sparkles, Fire, Smoke) agar suasana cozy terjaga.
 
 local CollectionService = game:GetService("CollectionService")
@@ -70,6 +72,33 @@ local function readLightLevel(part: BasePart): number
 		return raw
 	end
 	return Tags.DefaultLightLevel
+end
+
+-- Mencari Model leluhur terdalam di dalam Workspace yang menaungi SELURUH slot rumah.
+-- Misalnya pada susunan House > Meja > slot1 dan House > Rak > slot2, hasilnya adalah House.
+local function findCommonHouseModel(slots: { BasePart }): Model?
+	if #slots == 0 then
+		return nil
+	end
+
+	local current: Instance? = slots[1].Parent
+	while current ~= nil and current ~= workspace do
+		if current:IsA("Model") then
+			local coversAll = true
+			for i = 2, #slots do
+				if not slots[i]:IsDescendantOf(current) then
+					coversAll = false
+					break
+				end
+			end
+			if coversAll then
+				return current
+			end
+		end
+		current = current.Parent
+	end
+
+	return nil
 end
 
 -- Membangun model 3D low-poly hangat (material matte) untuk representasi bunga di dunia.
@@ -155,12 +184,12 @@ end
 
 function WorldAdapter.new()
 	local ownerSlots: { [number]: { [string]: BasePart } } = {}
+	local ownerPlotIndex: { [number]: number } = {}
+	local occupiedPlots: { [number]: number } = {}
 	local ownerClonedRoots: { [number]: { Instance } } = {}
 	local slotModels: { [number]: { [string]: Model } } = {}
 	local carriedModels: { [number]: { flowerId: string, model: Model } } = {}
 	local baseWorkspaceSlots: { BasePart } = {}
-	local baseOwnerUserId: number? = nil
-	local cloneCounter = 0
 
 	-- Catat seluruh LioraFlowerSlot awal dari Workspace Studio (sebelum kloning).
 	for _, inst in ipairs(CollectionService:GetTagged(Tags.Names.FlowerSlot)) do
@@ -169,10 +198,22 @@ function WorldAdapter.new()
 		end
 	end
 
+	local function allocatePlotIndex(userId: number, startIndex: number): number
+		local idx = startIndex
+		while occupiedPlots[idx] ~= nil do
+			idx += 1
+		end
+		occupiedPlots[idx] = userId
+		ownerPlotIndex[userId] = idx
+		return idx
+	end
+
 	local function clearCarried(userId: number)
 		local carried = carriedModels[userId]
 		if carried ~= nil then
-			carried.model:Destroy()
+			if carried.model.Parent ~= nil then
+				carried.model:Destroy()
+			end
 			carriedModels[userId] = nil
 		end
 	end
@@ -180,8 +221,33 @@ function WorldAdapter.new()
 	local function clearSlotModel(userId: number, slotId: string)
 		local perUser = slotModels[userId]
 		if perUser ~= nil and perUser[slotId] ~= nil then
-			perUser[slotId]:Destroy()
+			if perUser[slotId].Parent ~= nil then
+				perUser[slotId]:Destroy()
+			end
 			perUser[slotId] = nil
+		end
+	end
+
+	local function stampClonedSlots(
+		root: Instance,
+		userId: number,
+		slotsById: { [string]: BasePart }
+	)
+		if root:IsA("BasePart") and CollectionService:HasTag(root, Tags.Names.FlowerSlot) then
+			local slotId = root:GetAttribute("SlotId")
+			if type(slotId) == "string" then
+				root:SetAttribute("OwnerUserId", userId)
+				slotsById[slotId] = root
+			end
+		end
+		for _, desc in ipairs(root:GetDescendants()) do
+			if desc:IsA("BasePart") and CollectionService:HasTag(desc, Tags.Names.FlowerSlot) then
+				local slotId = desc:GetAttribute("SlotId")
+				if type(slotId) == "string" then
+					desc:SetAttribute("OwnerUserId", userId)
+					slotsById[slotId] = desc
+				end
+			end
 		end
 	end
 
@@ -195,75 +261,51 @@ function WorldAdapter.new()
 
 		local template = ServerStorage:FindFirstChild("StarterHouseTemplate")
 		if template ~= nil then
-			cloneCounter += 1
+			local plotIdx = allocatePlotIndex(userId, 1)
 			local clone = template:Clone()
 			clone.Name = "LioraHome_" .. tostring(userId)
 			if clone:IsA("Model") then
-				clone:PivotTo(
-					clone:GetPivot() + Vector3.new(cloneCounter * CLONE_OFFSET_STUDS, 0, 0)
-				)
+				clone:PivotTo(clone:GetPivot() + Vector3.new(plotIdx * CLONE_OFFSET_STUDS, 0, 0))
 			end
 			clone.Parent = workspace
 			table.insert(clonedRoots, clone)
-
-			for _, desc in ipairs(clone:GetDescendants()) do
-				if
-					desc:IsA("BasePart") and CollectionService:HasTag(desc, Tags.Names.FlowerSlot)
-				then
-					local slotId = desc:GetAttribute("SlotId")
-					if type(slotId) == "string" then
-						desc:SetAttribute("OwnerUserId", userId)
-						slotsById[slotId] = desc
-					end
-				end
-			end
-		elseif baseOwnerUserId == nil and #baseWorkspaceSlots > 0 then
-			-- Pemain pertama memakai slot rumah starter M0 yang ada di Workspace.
-			baseOwnerUserId = userId
-			for _, part in ipairs(baseWorkspaceSlots) do
-				local slotId = part:GetAttribute("SlotId")
-				if type(slotId) == "string" then
-					part:SetAttribute("OwnerUserId", userId)
-					slotsById[slotId] = part
-				end
-			end
+			stampClonedSlots(clone, userId, slotsById)
 		elseif #baseWorkspaceSlots > 0 then
-			-- Pemain berikutnya di map graybox M0 mendapat salinan slot/rumah sendiri agar bisa uji 2 pemain.
-			cloneCounter += 1
-			local offset = Vector3.new(cloneCounter * CLONE_OFFSET_STUDS, 0, 0)
-			local firstSlot = baseWorkspaceSlots[1]
-			local parentModel = firstSlot:FindFirstAncestorOfClass("Model")
-
-			if parentModel ~= nil and parentModel ~= workspace then
-				local clone = parentModel:Clone()
-				clone.Name = parentModel.Name .. "_" .. tostring(userId)
-				clone:PivotTo(clone:GetPivot() + offset)
-				clone.Parent = workspace
-				table.insert(clonedRoots, clone)
-
-				for _, desc in ipairs(clone:GetDescendants()) do
-					if
-						desc:IsA("BasePart")
-						and CollectionService:HasTag(desc, Tags.Names.FlowerSlot)
-					then
-						local slotId = desc:GetAttribute("SlotId")
-						if type(slotId) == "string" then
-							desc:SetAttribute("OwnerUserId", userId)
-							slotsById[slotId] = desc
-						end
+			-- Plot 0 memakai slot rumah starter di Workspace; plot 1+ menyalin rumah/seluruh slot
+			-- dengan offset yang sama dan memakai ulang indeks plot yang sudah dilepas.
+			local plotIdx = allocatePlotIndex(userId, 0)
+			if plotIdx == 0 then
+				for _, part in ipairs(baseWorkspaceSlots) do
+					local slotId = part:GetAttribute("SlotId")
+					if type(slotId) == "string" then
+						part:SetAttribute("OwnerUserId", userId)
+						slotsById[slotId] = part
 					end
 				end
 			else
-				for i, part in ipairs(baseWorkspaceSlots) do
-					local slotId = part:GetAttribute("SlotId")
-					if type(slotId) == "string" then
-						local clone = part:Clone()
-						clone.Name = part.Name .. "_" .. tostring(userId)
-						clone.CFrame = part.CFrame + Vector3.new(cloneCounter * 8, 0, (i - 1) * 4)
-						clone:SetAttribute("OwnerUserId", userId)
-						clone.Parent = workspace
-						table.insert(clonedRoots, clone)
-						slotsById[slotId] = clone
+				local offset = Vector3.new(plotIdx * CLONE_OFFSET_STUDS, 0, 0)
+				local houseModel = findCommonHouseModel(baseWorkspaceSlots)
+				if houseModel ~= nil then
+					local clone = houseModel:Clone()
+					clone.Name = houseModel.Name .. "_" .. tostring(userId)
+					clone:PivotTo(clone:GetPivot() + offset)
+					clone.Parent = workspace
+					table.insert(clonedRoots, clone)
+					stampClonedSlots(clone, userId, slotsById)
+				else
+					-- Tidak ada satu Model rumah yang menaungi seluruh slot: salin semua slot
+					-- dengan vektor offset identik supaya himpunan SlotId tetap lengkap.
+					for _, part in ipairs(baseWorkspaceSlots) do
+						local slotId = part:GetAttribute("SlotId")
+						if type(slotId) == "string" then
+							local clone = part:Clone()
+							clone.Name = part.Name .. "_" .. tostring(userId)
+							clone.CFrame = part.CFrame + offset
+							clone:SetAttribute("OwnerUserId", userId)
+							clone.Parent = workspace
+							table.insert(clonedRoots, clone)
+							slotsById[slotId] = clone
+						end
 					end
 				end
 			end
@@ -353,7 +395,6 @@ function WorldAdapter.new()
 		local slotPart = if slots ~= nil then slots[slotId] else nil
 
 		if slotPart == nil then
-			-- Cek apakah slot milik pemain lain supaya pesan error akurat.
 			for otherUserId, otherSlots in pairs(ownerSlots) do
 				if otherUserId ~= userId and otherSlots[slotId] ~= nil then
 					return {
@@ -428,22 +469,32 @@ function WorldAdapter.new()
 		local perUser = slotModels[userId]
 		if perUser ~= nil then
 			for _, model in pairs(perUser) do
-				model:Destroy()
+				if model.Parent ~= nil then
+					model:Destroy()
+				end
 			end
 		end
 		slotModels[userId] = nil
 
-		if baseOwnerUserId == userId then
-			for _, part in ipairs(baseWorkspaceSlots) do
-				part:SetAttribute("OwnerUserId", nil)
+		local plotIdx = ownerPlotIndex[userId]
+		if plotIdx ~= nil then
+			if occupiedPlots[plotIdx] == userId then
+				occupiedPlots[plotIdx] = nil
 			end
-			baseOwnerUserId = nil
+			if plotIdx == 0 then
+				for _, part in ipairs(baseWorkspaceSlots) do
+					part:SetAttribute("OwnerUserId", nil)
+				end
+			end
+			ownerPlotIndex[userId] = nil
 		end
 
 		local roots = ownerClonedRoots[userId]
 		if roots ~= nil then
 			for _, root in ipairs(roots) do
-				root:Destroy()
+				if root.Parent ~= nil then
+					root:Destroy()
+				end
 			end
 		end
 		ownerClonedRoots[userId] = nil

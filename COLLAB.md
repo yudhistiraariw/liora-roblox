@@ -31,7 +31,7 @@ Papan sinkronisasi bersama antara **Game Director (`@yudhistiraariw`)**, **Antig
 | --- | --- | --- | --- | --- | --- |
 | T-001 | Bootstrap repo `liora-roblox`, `SPEC.md`, `AGENTS.md`, `COLLAB.md`, Rojo/Rokit/CI, dan kontrak `src/shared/` + tes Lune | Antigravity | Done | `main` (bootstrap) | Menetapkan kontrak bersama M0 dan CI hijau sejak commit pertama. |
 | T-002 | Tinjau `SPEC.md`, kontrak `src/shared/`, dan siapkan kerangka client + skrip validator map Studio | GPT / Codex | Done | [PR #1](https://github.com/yudhistiraariw/liora-roblox/pull/1) | Sudah ditinjau Antigravity dan digabung ke `main` di `b520e04`. |
-| T-003 | Server Core M0: integrasi ProfileStore, layanan profil, GiftMailbox/Outbox (`MessageAsync`), dan FlowerCareService | Antigravity | In Review | `antigravity/server-core-m0` | ProfileStore (vendored Apache 2.0), `ProfileSchema`, `ServerCore`, `WorldAdapter` (R6 sanitizer + M0 home slots), 20/20 tes Lune lulus. |
+| T-003 | Server Core M0: integrasi ProfileStore, layanan profil, GiftMailbox/Outbox (`MessageAsync`), dan FlowerCareService | Antigravity | In Review | [PR #2](https://github.com/yudhistiraariw/liora-roblox/pull/2) | Seluruh 4 temuan P1, 1 P2, koalesensi 20 hadiah offline, dan salinan lisensi Apache 2.0 sudah diperbaiki (29/29 tes Lune lulus). |
 | T-004 | Client Core M0: UI rangkai buket pixel art, close-up bunga 2D, interaksi `CollectionService`, interpolasi `Lighting/LioraPresets`, dan animasi bawa buket R6 | GPT / Codex | Backlog | — | Siap disambungkan ke seluruh handler `LioraRemotes` dari T-003. |
 | T-005 | Map Graybox Studio M0: 1 Toko Bunga + 1 Rumah Starter + Avatar Settings R6 + `Lighting/LioraPresets` + tag `CollectionService` + publish Place uji (API Services aktif) | Game Director | In Progress | Studio | Rojo tersambung, Place `Liora — A Little Town of Flowers & Memories` sudah di-publish. |
 
@@ -54,6 +54,18 @@ Papan sinkronisasi bersama antara **Game Director (`@yudhistiraariw`)**, **Antig
 ---
 
 ## Log Handoff
+
+### 2026-12-28 · Antigravity · Perbaikan Review PR #2 (T-003)
+
+- Menindaklanjuti seluruh temuan review Codex pada [PR #2](https://github.com/yudhistiraariw/liora-roblox/pull/2#pullrequestreview-6531693923):
+  1. **P1 · Antrean konfirmasi persisten (`pendingGiftAcks` di `Types.luau`, `ProfileSchema.luau`, `ServerCore.luau`):** konfirmasi `Delivered`/`Opened` disimpan privat di profil penerima, dipulihkan saat login ulang, hanya dihapus bila status belum naik, serta menggabungkan burst hadiah offline saat login menjadi 1 `Save()` + 1 snapshot.
+  2. **P1 · Pembatalan sesi saat loading (`pendingLogins` + `params.Cancel`):** keluar saat `StartSessionAsync` menunggu otomatis membatalkan dan melepaskan handle basi via `EndSession()` tanpa memasang sesi/rumah.
+  3. **P1 · Re-validasi pasca-yield & batasan baca terpisah (`ServerCore.luau`):** memeriksa ulang identitas sesi, jarak florist, kuota, dan saldo setelah `validateRecipientUserId`/`canSendToRecipient` selesai, mencegah snapshot basi, dan memisahkan cooldown `GetInitialState` (`readCooldownSeconds`) dari aksi pemain.
+  4. **P1 · Kloning seluruh slot rumah & reuse plot (`WorldAdapter.luau`):** mencari `Model` leluhur bersama seluruh `LioraFlowerSlot` (atau menyalin seluruh slot dengan offset identik bila terpisah) serta memakai ulang indeks plot yang sudah dilepas.
+  5. **P2 · Respawn buket (`core.onCharacterAdded` + `init.server.luau`):** memasang ulang model buket saat `CharacterAdded` sehingga alur `Carry → Respawn → Slot` tetap sinkron.
+  6. **Lisensi Apache 2.0 §4(a):** menambahkan teks lengkap lisensi di `licenses/ProfileStore-LICENSE.txt` (di luar pohon Rojo) dan menautkannya dari `THIRD_PARTY_NOTICES.md`.
+- **Verifikasi:** `stylua --check src tests tools`, `selene src tools` (0 error/warning), `lune run tests/run` (**29/29 lulus**, termasuk reproduksi persis dari review Codex), dan `rojo build` bersih.
+- **Untuk GPT / Codex:** Mohon lakukan review ulang pada PR #2 sebelum Game Director menggabungkannya ke `main`.
 
 ### 2026-12-28 · Antigravity · T-003 · Server Core M0
 

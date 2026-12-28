@@ -376,4 +376,79 @@ return function(test: (string, () -> ()) -> (), newServer: any)
 			assert(revision == 6 and #queue == 0)
 		end
 	)
+
+	test(
+		"UI Cozy Tactile: tombol SimpanCepat di dock, lencana hadiah, dan label dalam Wajah sinkron",
+		function()
+			local server = newServer()
+			local launch = Harness.new(server)
+			local a = launch(101, 360, 740)
+			local b = launch(202, 360, 740)
+
+			-- Awalnya tidak membawa bunga dan tidak ada hadiah
+			assert(not a.find("SimpanCepat").Visible)
+			assert(not b.find("LencanaHadiah").Visible)
+
+			-- A beli bunga sendiri lalu klik Bawa -> SimpanCepat muncul di dock bawah
+			a.interact(a.shop)
+			a.click("+ Tangkai · 10")
+			a.click("Susun (1)")
+			a.click("Untukku")
+			a.click("Bayar 10 koin")
+			a.click("Mawar Merah\nTersimpan  ·  Buket")
+			a.click("Bawa")
+			assert(a.find("SimpanCepat").Visible)
+			assert(server.core.getInitialState(101).state.carriedFlowerId ~= nil)
+
+			-- 1 klik SimpanCepat langsung menyimpan bunga tanpa buka buku
+			a.click("SimpanCepat")
+			assert(not a.find("SimpanCepat").Visible)
+			assert(server.core.getInitialState(101).state.carriedFlowerId == nil)
+
+			-- A kirim hadiah ke B -> LencanaHadiah dan LabelTombol di dalam Wajah ikut terbarui
+			a.interact(a.shop)
+			a.click("+ Tangkai · 10")
+			a.click("Susun (1)")
+			a.click("Kirim hadiah")
+			a.click("Budi\n@Budi")
+			a.click("Bayar 10 koin")
+			assert(b.find("LencanaHadiah").Visible)
+			local jurnal = b.find("Jurnal")
+			local label = jurnal:FindFirstChild("LabelTombol", true)
+			assert(label and label.Text == "Hadiah (1)")
+			a.stop()
+			b.stop()
+		end
+	)
+
+	test("Daylight menemukan efek via ClassName dan FlowerArt mendukung CellSize kustom", function()
+		local app = Harness.new(newServer())(101, 844, 390)
+		local lighting = app.lighting
+		local bloom = rb.Instance.new("BloomEffect")
+		bloom.Name = "Bloom"
+		bloom.Parent = lighting
+
+		local presets = rb.Instance.new("Folder")
+		presets.Name = "LioraPresets"
+		presets.Parent = lighting
+		for _, spec in ipairs({ { "Dawn", 0.2 }, { "Morning", 0.6 } }) do
+			local folder = rb.Instance.new("Folder")
+			folder.Name = spec[1]
+			folder.Parent = presets
+			local fx = rb.Instance.new("BloomEffect")
+			fx.Name = "Bloom" -- nama default Roblox Studio tanpa diganti menjadi BloomEffect
+			fx:SetAttribute("Intensity", spec[2])
+			fx.Parent = folder
+		end
+
+		app.setEpoch(1700000000 - 6 * 90)
+		assert(math.abs(bloom.Intensity - 0.4) < 1e-4)
+
+		-- Uji CellSize 320 (lembar 960x960 ramah batas 1024px Roblox)
+		local atlas = rb.Instance.new("Folder")
+		atlas:SetAttribute("CellSize", 320)
+		local key, size, x, y = app.modules.FlowerArt.cell("mawar_persik", "Flowers", atlas)
+		assert(key == "Flowers" and size == 320 and x == 320 and y == 640)
+		app.stop()
+	end)
 end

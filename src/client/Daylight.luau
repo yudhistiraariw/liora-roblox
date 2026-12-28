@@ -80,7 +80,8 @@ function Daylight.apply(lighting: any, folderName: string, snapshot: any)
 	interpolate(lighting, left, right, lightingKeys, alpha)
 	for class, keys in pairs(effects) do
 		local target = lighting:FindFirstChildOfClass(class)
-		local a, b = left:FindFirstChild(class), right:FindFirstChild(class)
+		local a = left:FindFirstChild(class) or left:FindFirstChildOfClass(class)
+		local b = right:FindFirstChild(class) or right:FindFirstChildOfClass(class)
 		if target and a and b then
 			interpolate(target, a, b, keys, alpha)
 		end

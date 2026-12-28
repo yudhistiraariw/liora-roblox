@@ -170,7 +170,7 @@ function FlowerBook.new(ui: any)
 			else data.flowers
 		local total = #items
 		if placing then
-			P.line(left, slotId .. " · " .. lights[slotLight], true, C.moss)
+			P.line(left, slotId .. " · " .. (lights[slotLight] or lights[1]), true, C.moss)
 			P.line(left, "Pilih bunga yang ingin dipajang di sini. Posisi semula akan diganti.")
 			local held = find(items, "id", data.carriedFlowerId or "")
 			if held then
@@ -247,10 +247,21 @@ function FlowerBook.new(ui: any)
 					)
 				else
 					local label, choose = rowFor(item, kind)
+					local thumbFn: ((Frame) -> ())? = nil
+					if item.bouquet and item.bouquet.speciesIds and item.bouquet.speciesIds[1] then
+						local leadSpecies = item.bouquet.speciesIds[1]
+						local thumbStage = if kind == "album"
+							then "Dried"
+							elseif kind == "inbox" then "Buds"
+							else "Flowers"
+						thumbFn = function(thumb: Frame)
+							ui.art.icon(thumb, leadSpecies, thumbStage, ui.atlas)
+						end
+					end
 					P.actions(
 						right,
-						{ { label, choose, if kind == "inbox" then "gold" else "sheet" } },
-						62
+						{ { label, choose, if kind == "inbox" then "gold" else "sheet", thumbFn } },
+						76
 					)
 				end
 			end

@@ -32,8 +32,9 @@ Papan sinkronisasi bersama antara **Game Director (`@yudhistiraariw`)**, **Antig
 | T-001 | Bootstrap repo `liora-roblox`, `SPEC.md`, `AGENTS.md`, `COLLAB.md`, Rojo/Rokit/CI, dan kontrak `src/shared/` + tes Lune | Antigravity | Done | `main` (bootstrap) | Menetapkan kontrak bersama M0 dan CI hijau sejak commit pertama. |
 | T-002 | Tinjau `SPEC.md`, kontrak `src/shared/`, dan siapkan kerangka client + skrip validator map Studio | GPT / Codex | Done | [PR #1](https://github.com/yudhistiraariw/liora-roblox/pull/1) | Sudah ditinjau Antigravity dan digabung ke `main` di `b520e04`. |
 | T-003 | Server Core M0: integrasi ProfileStore, layanan profil, GiftMailbox/Outbox (`MessageAsync`), dan FlowerCareService | Antigravity | Done | [PR #2](https://github.com/yudhistiraariw/liora-roblox/pull/2) | Game Director sudah menggabungkan PR ke `main` di `daac436` setelah perbaikan P1 dan P2. |
-| T-004 | Client Core M0: UI rangkai buket pixel art, close-up bunga 2D, interaksi `CollectionService`, interpolasi `Lighting/LioraPresets`, dan animasi bawa buket R6 | GPT / Codex | In Review | `gpt/client-core-m0` | Tujuh fungsi dan tiga event terhubung. Menunggu review Antigravity dan uji dua pemain di Studio. |
-| T-005 | Map Graybox Studio M0: 1 Toko Bunga + 1 Rumah Starter + Avatar Settings R6 + `Lighting/LioraPresets` + tag `CollectionService` + publish Place uji (API Services aktif) | Game Director | In Progress | Studio | Rojo tersambung, Place `Liora — A Little Town of Flowers & Memories` sudah di-publish. |
+| T-004 | Client Core M0: UI rangkai buket pixel art, close-up bunga 2D, interaksi `CollectionService`, interpolasi `Lighting/LioraPresets`, dan animasi bawa buket R6 | GPT / Codex | Done | [PR #3](https://github.com/yudhistiraariw/liora-roblox/pull/3) | Sudah ditinjau Antigravity dan digabung ke `main` di `a78ee04`. |
+| T-005 | Map Graybox Studio M0: 1 Toko Bunga + 1 Rumah Starter + Avatar Settings R6 + `Lighting/LioraPresets` + tag `CollectionService` + publish Place uji (API Services aktif) | Game Director | In Progress | Studio | Rojo tersambung, Place `Liora — A Little Town of Flowers & Memories` aktif dan graybox M0 sudah berjalan. |
+| T-006 | Redesign UI Cozy Tactile Roblox (`Paper.luau`, HUD pil + dock bawah, kartu bunga visual + swatch warna, animasi `TweenService`, + 4 perbaikan P2 client) | Antigravity | In Review | `antigravity/ui-cozy-tactile-m0` | Pilihan Game Director (#1 Cozy Tactile). 44/44 tes Lune lulus. |
 
 *Status yang dipakai: `Backlog`, `In Progress`, `In Review`, `Done`, `Blocked`.*
 
@@ -50,10 +51,20 @@ Papan sinkronisasi bersama antara **Game Director (`@yudhistiraariw`)**, **Antig
 - **D-007 (2026-12-28):** Pekerjaan Toko Bunga berjalan per pesanan (30–90 detik, tanpa timer gagal otomatis, validasi server, bonus streak 3 & 5, *soft cap* setelah 15 pesanan/hari).
 - **D-008 (2026-12-28):** Rojo hanya menyinkronkan `ReplicatedStorage/Shared`, `ServerScriptService/Server`, dan `StarterPlayerScripts/Client`; `Workspace`, `Lighting`, dan `Terrain` sepenuhnya di bawah kendali Studio via kontrak `CollectionService` (`src/shared/Tags.luau`).
 - **D-009 (2026-12-28):** Repositori baru `yudhistiraariw/liora-roblox` bersifat publik; repositori lama `yudhistiraariw/liora` (Android v12) masuk *maintenance mode*.
+- **D-010 (2026-12-28):** Gaya UI mengadopsi **Cozy Tactile Roblox** (panel berlapis hangat, tombol 3D dengan bibir bawah + `UIGradient` + animasi `TweenService`, font `FredokaOne` + `Nunito`, HUD pil + dock jempol bawah, header pita menonjol, dan kartu visual bermedali bunga).
 
 ---
 
 ## Log Handoff
+
+### 2026-12-28 · Antigravity · T-006 · Redesign UI Cozy Tactile Roblox
+
+- **Yang dikerjakan (`antigravity/ui-cozy-tactile-m0`):**
+  - `src/client/Paper.luau`: membangun ulang seluruh kit UI ke gaya **Cozy Tactile Roblox** — tombol 3D dengan bibir bawah 4px, `Wajah` bergradasi + kilau atas, `LabelTombol` di dalam `Wajah` agar aman terhadap `ZIndexBehavior.Sibling` dan ikut turun saat ditekan, animasi `TweenService` (`UIScale` hover/press/modal pop/coin pop), font `FredokaOne` + `Nunito`, HUD 2 pil kiri-atas (Jam Desa dengan ikon siang/malam + Koin emas), dock bawah-tengah (`Buku bunga` dengan lencana merah `LencanaHadiah` + tombol cepat `SimpanCepat` saat membawa bunga), jendela modal dengan bayangan lembut, pita judul kayu menonjol, dan tombol tutup bulat mawar di sudut kanan atas.
+  - `src/client/Journal.luau`, `Florist.luau`, `FlowerBook.luau`: menyambungkan dock `SimpanCepat`, lencana hadiah, pop koin, kartu bunga bermedali di Toko & Buku Bunga, swatch warna nyata pada pilihan pembungkus/pita, serta memperbaiki redraw snapshot yang masuk saat `busy == true`.
+  - `src/client/Daylight.luau` & `FlowerArt.luau`: menambahkan fallback `FindFirstChildOfClass` untuk objek efek Studio (`Bloom`/`ColorCorrection`) dan dukungan atribut `CellSize`/`V9CellSize` pada `LioraArt` untuk lembar `960×960` ramah batas `1024px` Roblox.
+- **Verifikasi:** `stylua --check src tests tools`, `selene src tools` (0 error/warning), `lune run tests/run` (**44/44 lulus**), dan `rojo build` bersih.
+- **Untuk Game Director:** Setelah merge PR #4, jalankan `git pull` di PC lalu Play di Studio untuk melihat langsung tampilan UI Cozy Tactile baru — kabari bagian mana yang masih ingin disesuaikan!
 
 ### 2026-12-28 · GPT / Codex · T-004 · Client Core M0
 

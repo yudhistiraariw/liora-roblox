@@ -113,7 +113,7 @@ function Florist.new(ui: any)
 					end,
 				})
 			end
-			P.actions(right, items, 76)
+			P.actions(right, items, 82)
 		end
 		-- Menambah tangkai hanya memperbarui total dan dua tombol.
 		-- Pertahankan ikon dan posisi gulir katalog di HP.
@@ -156,6 +156,19 @@ function Florist.new(ui: any)
 		renderDraft()
 	end
 
+	local wrapSwatches: { [string]: Color3 } = {
+		kraft = Color3.fromHex("cf9059"),
+		linen = Color3.fromHex("f3dbaf"),
+		sage = Color3.fromHex("9caf79"),
+		dusty_rose = Color3.fromHex("df968d"),
+	}
+	local ribbonSwatches: { [string]: Color3 } = {
+		twine = Color3.fromHex("975232"),
+		cream = Color3.fromHex("fff4d4"),
+		terracotta = Color3.fromHex("b64c33"),
+		indigo = Color3.fromHex("555080"),
+	}
+
 	function editor.arrange(top: boolean)
 		local left, right, footer = ui.page("Susun bunga", true, top)
 		local cost = preview(left, true)
@@ -183,6 +196,7 @@ function Florist.new(ui: any)
 			ids: { string },
 			choices: any,
 			selected: string,
+			swatches: { [string]: Color3 },
 			set: (string) -> ()
 		)
 			P.line(right, label, true)
@@ -198,15 +212,17 @@ function Florist.new(ui: any)
 							ui.redraw()
 						end,
 						if id == selected then "moss" else "sheet",
+						nil,
+						swatches[id],
 					})
 				end
-				P.actions(right, row, 58)
+				P.actions(right, row, 60)
 			end
 		end
-		accessory("Pembungkus", papers, stock.Wraps, draft.wrapId, function(id)
+		accessory("Pembungkus", papers, stock.Wraps, draft.wrapId, wrapSwatches, function(id)
 			draft.wrapId = id
 		end)
-		accessory("Pita", ribbons, stock.Ribbons, draft.ribbonId, function(id)
+		accessory("Pita", ribbons, stock.Ribbons, draft.ribbonId, ribbonSwatches, function(id)
 			draft.ribbonId = id
 		end)
 		P.line(

@@ -53,6 +53,12 @@ for class, key in pairs({
 	end)
 end
 
+for _, key in ipairs({ "MouseEnter", "MouseLeave", "MouseButton1Down", "MouseButton1Up" }) do
+	rb.implementProperty("GuiButton", key, function(obj)
+		return observe(obj, key)
+	end)
+end
+
 for _, key in ipairs({ "ChildAdded", "ChildRemoved", "DescendantAdded", "DescendantRemoving" }) do
 	rb.implementProperty("Instance", key, function(obj)
 		return observe(obj, key)
@@ -224,6 +230,19 @@ function Harness.new(server: any)
 			ReplicatedStorage = storage,
 			Lighting = lighting,
 			UserInputService = { InputBegan = signal() },
+			TweenService = {
+				Create = function(_, obj, _info, props)
+					return {
+						Play = function()
+							for k, v in pairs(props) do
+								pcall(function()
+									(obj :: any)[k] = v
+								end)
+							end
+						end,
+					}
+				end,
+			},
 		}
 		local scriptMock = {
 			Destroying = signal(),
@@ -264,9 +283,27 @@ function Harness.new(server: any)
 				end,
 			},
 		}
-		for _, name in ipairs({ "Vector2", "UDim", "UDim2", "CFrame", "Color3", "Enum" }) do
+		for _, name in ipairs({
+			"Vector2",
+			"UDim",
+			"UDim2",
+			"CFrame",
+			"Color3",
+			"ColorSequence",
+			"Enum",
+		}) do
 			env[name] = rb[name]
 		end
+		env.TweenInfo = rb.TweenInfo
+			or {
+				new = function(duration: number?, style: any?, direction: any?)
+					return {
+						Time = duration or 0.2,
+						EasingStyle = style,
+						EasingDirection = direction,
+					}
+				end,
+			}
 		local modules = table.clone(shared)
 		env.require = function(name)
 			if not modules[name] then

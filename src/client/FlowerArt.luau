@@ -240,11 +240,17 @@ local function pixels(parent: Instance, rows: { string }, palette: { [string]: C
 	end
 end
 
-function Art.cell(id: string, stage: string)
+function Art.cell(id: string, stage: string, atlas: Instance?)
 	local index = species[id][1]
 	local extended = index >= 9
 	local columns = if extended then 5 else 3
-	local size = if extended then 160 else 418
+	local customSize = if atlas
+		then atlas:GetAttribute(if extended then "V9CellSize" else "CellSize")
+		else nil
+	local size = if type(customSize) == "number" and customSize > 0
+		then customSize
+		elseif extended then 160
+		else 418
 	if extended then
 		index -= 9
 	end
@@ -262,7 +268,7 @@ local cachedStage = ""
 function Art.icon(parent: Instance, id: string, stage: string, atlas: Instance?)
 	local data = species[id]
 	local dried = stage == "Dried"
-	local key, size, x, y = Art.cell(id, if dried then "Flowers" else stage)
+	local key, size, x, y = Art.cell(id, if dried then "Flowers" else stage, atlas)
 	local asset = if atlas then atlas:GetAttribute(key) else nil
 	if type(asset) == "string" and asset:match("^rbxassetid://%d+$") then
 		local image = Instance.new("ImageLabel")

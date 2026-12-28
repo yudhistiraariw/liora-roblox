@@ -33,6 +33,8 @@ function Journal.new(deps: any)
 	}
 	local busy = false
 	local pending = false
+	local dirtySnapshot = false
+	local lastCoins: number? = nil
 	local function open()
 		if ui.current ~= "" or busy then
 			return
@@ -44,11 +46,22 @@ function Journal.new(deps: any)
 		end
 		ui.go(if #ui.data.inbox > 0 then "inbox" else "flowers")
 	end
+	local function quickStore()
+		if busy or not ui.data or not ui.data.carriedFlowerId then
+			return
+		end
+		ui.submit(ui.F.MoveFlower, {
+			flowerId = ui.data.carriedFlowerId,
+			target = "Store",
+		}, function()
+			ui.toast("Bunga kembali tersimpan.")
+		end)
+	end
 	local shell = deps.paper.new(deps.playerGui, open, function()
 		ui.back()
 	end, function()
 		ui.close()
-	end)
+	end, quickStore)
 	ui.page = shell.page
 	ui.toast = shell.toast
 	ui.wide = function()
@@ -74,6 +87,7 @@ function Journal.new(deps: any)
 
 	function ui.go(name: string)
 		book.stopWaiting()
+		dirtySnapshot = false
 		ui.current = name
 		render(true)
 	end
@@ -82,6 +96,7 @@ function Journal.new(deps: any)
 			return
 		end
 		book.stopWaiting()
+		dirtySnapshot = false
 		ui.current = ""
 		shell.close()
 	end
@@ -120,8 +135,14 @@ function Journal.new(deps: any)
 			shell.balance.Text = if retrying then "Menghubungkan..." else "Memuat..."
 		end
 	end
-	local blocker =
-		deps.paper.frame(shell.root, "Menunggu", deps.paper.colors.ink, UDim2.fromScale(1, 1))
+	local blocker = deps.paper.frame(
+		shell.root,
+		"Menunggu",
+		deps.paper.colors.ink,
+		UDim2.fromScale(1, 1),
+		nil,
+		0
+	)
 	blocker.Active = true
 	blocker.Visible = false
 	blocker.BackgroundTransparency = 0.62
@@ -129,6 +150,12 @@ function Journal.new(deps: any)
 	function ui.busy(value: boolean)
 		busy = value
 		blocker.Visible = value
+		if not value and dirtySnapshot then
+			dirtySnapshot = false
+			if not book.onSnapshot() and ui.current ~= "" and ui.current ~= "recipient" then
+				render()
+			end
+		end
 	end
 
 	function ui.uncertain(name: string)
@@ -142,15 +169,24 @@ function Journal.new(deps: any)
 	end
 
 	function ui.snapshot(state: any)
+		local coinsChanged = lastCoins ~= nil and lastCoins ~= state.coins
+		lastCoins = state.coins
 		ui.data = state
 		shell.balance.Text = state.coins .. " koin"
-		shell.book.Text = if #state.inbox > 0
-			then "Hadiah (" .. #state.inbox .. ")"
-			else "Buku bunga"
+		if coinsChanged then
+			shell.popCoins()
+		end
+		shell.setBookText(
+			if #state.inbox > 0 then "Hadiah (" .. #state.inbox .. ")" else "Buku bunga"
+		)
+		shell.setInboxCount(#state.inbox)
+		shell.setCarrying(state.carriedFlowerId ~= nil)
 		if pending then
 			pending = false
 			open()
-		elseif not busy and not book.onSnapshot() and ui.current ~= "recipient" then
+		elseif busy then
+			dirtySnapshot = true
+		elseif not book.onSnapshot() and ui.current ~= "recipient" then
 			render()
 		end
 	end
@@ -167,6 +203,7 @@ function Journal.new(deps: any)
 				minute % 60,
 				phases[snapshot.phase]
 			)
+			shell.setSkyNight(snapshot.isNight == true)
 		end
 		if
 			(ui.current == "detail" or ui.current == "flowers")

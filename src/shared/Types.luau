@@ -116,6 +116,12 @@ export type WorldClockSnapshot = {
 	isNight: boolean,
 }
 
+export type PendingGiftAck = {
+	giftId: string,
+	senderUserId: number,
+	status: "Delivered" | "Opened",
+}
+
 export type ProfileData = {
 	schemaVersion: number,
 	coins: number,
@@ -128,6 +134,7 @@ export type ProfileData = {
 	inbox: { GiftRecord },
 	outbox: { OutboxEntry },
 	processedGiftIds: { ProcessedIdEntry },
+	pendingGiftAcks: { PendingGiftAck },
 	giftRateLog: GiftRateLog,
 	memoryAlbum: { MemoryAlbumEntry },
 	decor: DecorState,

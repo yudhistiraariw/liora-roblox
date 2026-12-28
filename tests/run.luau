@@ -51,6 +51,7 @@ local function makeEmptyProfile(): ProfileData
 		inbox = {},
 		outbox = {},
 		processedGiftIds = {},
+		pendingGiftAcks = {},
 		giftRateLog = { dayKey = "", totalSent = 0, byRecipient = {} },
 		memoryAlbum = {},
 		decor = { v = 1, slots = {} },
@@ -316,6 +317,8 @@ local testClient = require("./Client")
 testClient(test)
 local testStudio = require("./Studio")
 testStudio(test)
+local testServer = require("./Server")
+testServer(test)
 
 print(string.format("Selesai: %d lulus, %d gagal.", passed, failed))
 if failed > 0 then
